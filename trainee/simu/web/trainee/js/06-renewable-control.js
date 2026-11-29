@@ -1466,82 +1466,77 @@ function renderRenewableTrendSeriesTree() {
   if (!metricsPanel || metricsPanel.dataset.curveMerged === "true") return;
 
   const scopeLabels = Object.fromEntries(RENEWABLE_TREND_SCOPE_DEFS.map((s) => [s.key, s.label]));
+  const seriesByMetricId = new Map();
+  RENEWABLE_TREND_SERIES_DEFS.forEach((series) => {
+    if (series.metricId) seriesByMetricId.set(series.metricId, series);
+  });
   renewableTrendSeriesValueNodes.clear();
 
-  const escapeSelectorId = (raw) => (
-    typeof CSS !== "undefined" && typeof CSS.escape === "function"
-      ? CSS.escape(raw)
-      : String(raw).replace(/[^a-zA-Z0-9_-]/g, "\\$&")
-  );
-  RENEWABLE_TREND_SERIES_DEFS.forEach((series) => {
-    const metricId = series.metricId || "";
-    if (!metricId) return;
-    const escapedId = escapeSelectorId(metricId);
-    let td = metricsPanel.querySelector(`td#${escapedId}`);
-    let isMirror = false;
-    if (!td) {
-      td = metricsPanel.querySelector(`td[data-metric-mirror="${escapedId}"]`);
-      isMirror = Boolean(td);
-    }
-    if (!td) return;
+  metricsPanel.querySelectorAll("tbody tr[data-renewable-metric-group]").forEach((row) => {
+    const th = row.querySelector("th");
+    if (!th) return;
+    const rowSeries = [];
+    const seenKeys = new Set();
+    row.querySelectorAll("td").forEach((td) => {
+      const mirrorId = td.dataset.metricMirror || "";
+      if (mirrorId && !td.dataset.metricMirrorValue) {
+        td.dataset.metricMirrorValue = mirrorId;
+      }
+      const metricId = td.id || mirrorId;
+      if (!metricId) return;
+      const series = seriesByMetricId.get(metricId);
+      if (series && !seenKeys.has(series.key)) {
+        seenKeys.add(series.key);
+        rowSeries.push(series);
+      }
+    });
+    if (!rowSeries.length) return;
 
-    const currentText = td.textContent || "--";
-    if (!isMirror) {
-      td.removeAttribute("id");
-    }
-    td.classList.add("renewable-metric-has-curve");
-
-    const checked = RENEWABLE_TREND_DEFAULT_VISIBLE_SERIES.has(series.key);
-    const styleClass = `is-${series.style || "power"}`;
+    const primary = rowSeries[0];
+    const seriesKeys = rowSeries.map((s) => s.key);
+    const anyChecked = seriesKeys.some((key) => RENEWABLE_TREND_DEFAULT_VISIBLE_SERIES.has(key));
+    const partialChecked = anyChecked && !seriesKeys.every((key) => RENEWABLE_TREND_DEFAULT_VISIBLE_SERIES.has(key));
+    const styleClass = `is-${primary.style || "power"}`;
+    const baseTitle = rowSeries.map((s) => s.label).filter(Boolean).join(" / ");
     const searchText = [
-      scopeLabels[series.scope] || "",
-      series.deviceLabel,
-      series.curveLabel,
-      series.label,
-      series.key,
-      metricId,
+      scopeLabels[primary.scope] || "",
+      th.textContent || "",
+      ...rowSeries.flatMap((s) => [s.deviceLabel, s.curveLabel, s.label, s.key, s.metricId]),
     ].filter(Boolean).join(" ");
 
     const label = document.createElement("label");
-    label.className = "renewable-trend-series-item renewable-metric-curve-cell";
-    label.dataset.renewableSeriesGroup = series.group || "";
-    label.dataset.renewableSeriesScope = series.scope || "";
-    label.dataset.renewableSeriesMetric = metricId;
+    label.className = "renewable-trend-series-item renewable-metric-row-toggle";
+    label.dataset.renewableSeriesGroup = primary.group || row.dataset.renewableMetricGroup || "";
+    label.dataset.renewableSeriesScope = primary.scope || "";
+    label.dataset.renewableSeriesMetric = primary.metricId || "";
     label.dataset.renewableSeriesSearch = searchText;
-    label.dataset.renewableSeriesBaseTitle = series.label || "";
-    label.title = series.label || "";
-    label.style.setProperty("--renewable-series-color", series.color || "var(--teal)");
+    label.dataset.renewableSeriesBaseTitle = baseTitle;
+    label.title = baseTitle;
+    label.style.setProperty("--renewable-series-color", primary.color || "var(--teal)");
 
     const input = document.createElement("input");
     input.type = "checkbox";
     input.dataset.chartToggle = "renewableTrend";
-    input.dataset.chartSeries = series.key;
-    input.checked = checked;
+    input.dataset.chartSeries = primary.key;
+    input.dataset.chartSeriesList = seriesKeys.join(",");
+    input.checked = anyChecked;
+    input.indeterminate = partialChecked;
 
     const swatch = document.createElement("i");
     swatch.className = `renewable-trend-series-swatch ${styleClass}`;
     swatch.setAttribute("aria-hidden", "true");
 
-    const valSpan = document.createElement("span");
-    valSpan.className = "renewable-metric-val";
-    valSpan.dataset.i18nSkip = "true";
-    if (isMirror) {
-      valSpan.dataset.metricMirrorValue = metricId;
-    } else {
-      valSpan.id = metricId;
+    const titleWrap = document.createElement("span");
+    titleWrap.className = "renewable-metric-row-title";
+    while (th.firstChild) {
+      titleWrap.appendChild(th.firstChild);
     }
-    valSpan.textContent = currentText;
 
-    label.append(input, swatch, valSpan);
-    td.replaceChildren(label);
-
-    renewableTrendSeriesValueNodes.set(metricId, {
-      node: valSpan,
-      unit: series.unit || "",
-      item: label,
-      baseTitle: series.label || "",
-      keepRaw: true,
-    });
+    label.append(input, swatch, titleWrap);
+    th.classList.add("renewable-metric-has-row-toggle");
+    th.replaceChildren(label);
+    row.dataset.renewableRowSeries = seriesKeys.join(",");
+    row.classList.toggle("is-curve-checked", anyChecked);
   });
 
   metricsPanel.dataset.curveMerged = "true";
@@ -1601,12 +1596,14 @@ function setRenewableTrendBatchSeriesVisibility(visible, metrics = {}) {
   }
   const hidden = chartHiddenSet(chartKey);
   const legendHidden = chartLegendHiddenSet(chartKey);
+  const affectedKeys = new Set();
   inputs.forEach((input) => {
-    const seriesKey = input.dataset.chartSeries || "";
-    if (!seriesKey) return;
-    if (visible) hidden.delete(seriesKey);
-    else hidden.add(seriesKey);
-    legendHidden.delete(seriesKey);
+    chartControlSeriesKeys(input).forEach((seriesKey) => {
+      affectedKeys.add(seriesKey);
+      if (visible) hidden.delete(seriesKey);
+      else hidden.add(seriesKey);
+      legendHidden.delete(seriesKey);
+    });
   });
   state.chartSeriesHidden = {
     ...(state.chartSeriesHidden || {}),
@@ -1621,9 +1618,9 @@ function setRenewableTrendBatchSeriesVisibility(visible, metrics = {}) {
   if (visible && (!selectedKey || hidden.has(selectedKey))) {
     state.chartSeriesSelected = {
       ...(state.chartSeriesSelected || {}),
-      [chartKey]: inputs[0].dataset.chartSeries || "",
+      [chartKey]: chartControlSeriesKeys(inputs[0])[0] || "",
     };
-  } else if (!visible && inputs.some((input) => input.dataset.chartSeries === selectedKey)) {
+  } else if (!visible && affectedKeys.has(selectedKey)) {
     const fallback = RENEWABLE_TREND_SERIES_DEFS.find((series) => (
       renewableTrendSeriesAvailable(series, metrics) && !hidden.has(series.key)
     ));
@@ -1660,8 +1657,8 @@ function applyRenewableTrendSeriesFilters(metrics = {}) {
     if (input && available && input.checked && Object.prototype.hasOwnProperty.call(scopeSelectedCounts, scopeKey)) {
       scopeSelectedCounts[scopeKey] += 1;
     }
-    const td = item.closest("td");
-    if (td) td.classList.toggle("is-curve-checked", Boolean(input?.checked && available));
+    const row = item.closest("tr");
+    if (row) row.classList.toggle("is-curve-checked", Boolean(input?.checked && available));
   });
 
   // 更新 4 个分类 Tab 上的已选曲线小徽标
@@ -1732,13 +1729,20 @@ function renderRenewableTrendSeriesAvailability(metrics = {}) {
     const available = renewableMetricGroupAvailable(metrics, group);
     const input = item.querySelector(`input[data-chart-toggle="${chartKey}"]`);
     if (!input) return;
+    const seriesKeys = chartControlSeriesKeys(input);
+    const visibleCount = seriesKeys.filter((key) => !isChartSeriesHidden(chartKey, key)).length;
+    const anyVisible = visibleCount > 0;
+    const partialVisible = visibleCount > 0 && visibleCount < seriesKeys.length;
     input.disabled = !available;
-    input.checked = !isChartSeriesHidden(chartKey, input.dataset.chartSeries || "");
-    item.classList.toggle("is-hidden", !input.checked);
+    input.checked = anyVisible;
+    input.indeterminate = partialVisible;
+    item.classList.toggle("is-hidden", !anyVisible);
     item.classList.toggle(
       "is-selected",
-      selectedChartSeriesKey(chartKey) === (input.dataset.chartSeries || ""),
+      seriesKeys.includes(selectedChartSeriesKey(chartKey)),
     );
+    const row = item.closest("tr");
+    if (row) row.classList.toggle("is-curve-checked", anyVisible && available);
     if (available) availableInputs.push(input);
   });
   const selectedCount = availableInputs.filter((input) => input.checked).length;

@@ -503,13 +503,21 @@ const RENEWABLE_TREND_DEFAULT_VISIBLE_SERIES = new Set([
   "acLoad",
   "dcLoad",
   "dieselCurrent",
+  "dieselTarget",
   "acRenewableCurrent",
+  "acRenewableTarget",
   "dcRenewableCurrent",
+  "dcRenewableTarget",
   "acGridFollowingStorageCurrent",
+  "acGridFollowingStorageTarget",
   "dcGridFollowingStorageCurrent",
+  "dcGridFollowingStorageTarget",
   "acGridFormingStorageCurrent",
+  "acGridFormingStorageTarget",
   "dcGridFormingStorageCurrent",
+  "dcGridFormingStorageTarget",
   "acdcCurrent",
+  "acdcTarget",
   "totalRenewableMaxAvailable",
 ]);
 const VIRTUAL_TABLE_ROW_HEIGHT = 34;
@@ -1032,21 +1040,41 @@ function setChartSeriesSelected(chartKey, seriesKey, drawFn) {
   if (typeof drawFn === "function") drawFn();
 }
 
-function setChartSeriesVisibility(chartKey, seriesKey, visible, drawFn) {
-  if (!chartKey || !seriesKey) return;
+function chartControlSeriesKeys(control) {
+  if (!control || !control.dataset) return [];
+  const rawList = String(control.dataset.chartSeriesList || "").trim();
+  if (rawList) {
+    return rawList.split(",").map((key) => key.trim()).filter(Boolean);
+  }
+  const single = String(control.dataset.chartSeries || "").trim();
+  return single ? [single] : [];
+}
+
+function setChartSeriesListVisibility(chartKey, seriesKeys, visible, drawFn) {
+  const keys = Array.isArray(seriesKeys)
+    ? seriesKeys.map((key) => String(key || "").trim()).filter(Boolean)
+    : [];
+  if (!chartKey || !keys.length) return;
   const hidden = chartHiddenSet(chartKey);
   const legendHidden = chartLegendHiddenSet(chartKey);
-  if (visible) hidden.delete(seriesKey);
-  else hidden.add(seriesKey);
-  legendHidden.delete(seriesKey);
+  keys.forEach((seriesKey) => {
+    if (visible) hidden.delete(seriesKey);
+    else hidden.add(seriesKey);
+    legendHidden.delete(seriesKey);
+  });
   state.chartSeriesHidden = { ...(state.chartSeriesHidden || {}), [chartKey]: Array.from(hidden) };
   state.chartLegendSeriesHidden = {
     ...(state.chartLegendSeriesHidden || {}),
     [chartKey]: Array.from(legendHidden),
   };
-  state.chartSeriesSelected = { ...(state.chartSeriesSelected || {}), [chartKey]: seriesKey };
+  state.chartSeriesSelected = { ...(state.chartSeriesSelected || {}), [chartKey]: keys[0] };
   syncChartLegendButtons(chartKey);
   if (typeof drawFn === "function") drawFn();
+}
+
+function setChartSeriesVisibility(chartKey, seriesKey, visible, drawFn) {
+  if (!chartKey || !seriesKey) return;
+  setChartSeriesListVisibility(chartKey, [seriesKey], visible, drawFn);
 }
 
 function toggleChartSeriesVisibility(chartKey, seriesKey, drawFn) {
@@ -1077,19 +1105,29 @@ function toggleChartLegendSeriesVisibility(chartKey, seriesKey, drawFn) {
 
 function syncChartLegendButtons(chartKey) {
   document.querySelectorAll(`[data-chart-toggle="${chartKey}"]`).forEach((control) => {
-    const seriesKey = control.dataset.chartSeries || "";
+    const seriesKeys = chartControlSeriesKeys(control);
+    const seriesKey = seriesKeys[0] || control.dataset.chartSeries || "";
     const isLegendVisibilityControl = control.dataset.chartLegendVisibility === "true";
+    if (control.matches('input[type="checkbox"]')) {
+      const visibleCount = seriesKeys.filter((key) => !isChartSeriesHidden(chartKey, key)).length;
+      const anyVisible = visibleCount > 0;
+      const partialVisible = visibleCount > 0 && visibleCount < seriesKeys.length;
+      const selected = seriesKeys.includes(selectedChartSeriesKey(chartKey));
+      control.checked = anyVisible;
+      control.indeterminate = partialVisible;
+      const item = control.closest(".renewable-trend-series-item");
+      item?.classList.toggle("is-hidden", !anyVisible);
+      item?.classList.toggle("is-selected", selected);
+      const row = control.closest("tr");
+      if (row && row.dataset.renewableMetricGroup) {
+        row.classList.toggle("is-curve-checked", anyVisible && !control.disabled);
+      }
+      return;
+    }
     const hidden = isLegendVisibilityControl
       ? isChartLegendSeriesHidden(chartKey, seriesKey)
       : isChartSeriesHidden(chartKey, seriesKey);
     const selected = !isLegendVisibilityControl && selectedChartSeriesKey(chartKey) === seriesKey;
-    if (control.matches('input[type="checkbox"]')) {
-      control.checked = !hidden;
-      const item = control.closest(".renewable-trend-series-item");
-      item?.classList.toggle("is-hidden", hidden);
-      item?.classList.toggle("is-selected", selected);
-      return;
-    }
     control.classList.toggle("is-hidden", hidden);
     control.classList.toggle("is-selected", selected);
     control.setAttribute("aria-pressed", hidden ? "false" : "true");

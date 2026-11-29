@@ -1182,11 +1182,11 @@ if (renewableTrendSeriesHost) {
       ? event.target.closest('input[data-chart-toggle="renewableTrend"][data-chart-series]')
       : null;
     if (!input) return;
-    const seriesKey = input.dataset.chartSeries || "";
+    const seriesKeys = chartControlSeriesKeys(input);
     const visible = input.checked;
-    setChartSeriesVisibility(
+    setChartSeriesListVisibility(
       "renewableTrend",
-      seriesKey,
+      seriesKeys,
       visible,
       drawRenewableTrendChart,
     );
