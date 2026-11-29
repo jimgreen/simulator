@@ -2217,6 +2217,120 @@
   }
 
   /**
+   * 5.5 能流总览底部面板分页标签化（双端统一：将左右并排的控制指令与运行事件合为全宽分页标签）
+   */
+  function enhanceOverviewBottomTabs() {
+    const bottomGrid = document.querySelector('.page-section[data-page="overview"] .overview-bottom-grid');
+    if (!bottomGrid || bottomGrid.dataset.uxBottomTabbed === "true") return;
+    const panels = Array.from(bottomGrid.children).filter(
+      (el) => el.matches("section.panel"),
+    );
+    if (panels.length < 2) return;
+    bottomGrid.dataset.uxBottomTabbed = "true";
+    bottomGrid.classList.add("ux-overview-bottom-tabbed");
+
+    const colSplitter = bottomGrid.querySelector("#overviewBottomColumnSplitter, .overview-bottom-column-splitter");
+    if (colSplitter) colSplitter.hidden = true;
+
+    const storageKey = document.getElementById("traineeRunToggle")
+      ? "polarOverviewBottomTab:trainee"
+      : "polarOverviewBottomTab:simulator";
+
+    const tabBar = document.createElement("div");
+    tabBar.className = "ux-overview-bottom-tabbar";
+    tabBar.setAttribute("role", "tablist");
+    tabBar.setAttribute("aria-label", tr("能流总览底部视图"));
+
+    const tabList = document.createElement("div");
+    tabList.className = "sub-tabs ux-overview-bottom-tabs";
+    tabBar.appendChild(tabList);
+
+    const iconCommandSvg = '<svg class="ux-overview-tab-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/></svg>';
+    const iconEventSvg = '<svg class="ux-overview-tab-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>';
+
+    const tabButtons = [];
+    panels.forEach((panel, idx) => {
+      const head = panel.querySelector(":scope > .panel-head");
+      const titleEl = head?.querySelector("h2");
+      const countEl = head?.querySelector(":scope > span");
+      const isEventPanel = panel.classList.contains("overview-events-panel");
+      const tabKey = isEventPanel ? "events" : `commands-${idx}`;
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "sub-tab ux-overview-bottom-tab";
+      btn.setAttribute("role", "tab");
+      btn.dataset.overviewBottomTab = tabKey;
+      btn.innerHTML = isEventPanel ? iconEventSvg : iconCommandSvg;
+      if (titleEl) {
+        titleEl.classList.add("ux-overview-tab-title");
+        btn.appendChild(titleEl);
+      } else {
+        const fallback = document.createElement("span");
+        fallback.className = "ux-overview-tab-title";
+        fallback.textContent = isEventPanel ? tr("最新运行事件") : tr("当前控制指令");
+        btn.appendChild(fallback);
+      }
+      if (countEl) {
+        countEl.classList.add("ux-overview-tab-badge");
+        btn.appendChild(countEl);
+      }
+      if (head) head.hidden = true;
+      panel.classList.add("ux-overview-bottom-pane");
+      panel.setAttribute("role", "tabpanel");
+      panel.dataset.overviewBottomPane = tabKey;
+      tabList.appendChild(btn);
+      tabButtons.push({ btn, panel, key: tabKey });
+    });
+
+    const activate = (targetIdx, { persist = true } = {}) => {
+      const safeIdx = targetIdx >= 0 && targetIdx < tabButtons.length ? targetIdx : 0;
+      tabButtons.forEach(({ btn, panel }, idx) => {
+        const active = idx === safeIdx;
+        btn.classList.toggle("is-active", active);
+        btn.setAttribute("aria-selected", active ? "true" : "false");
+        btn.tabIndex = active ? 0 : -1;
+        panel.hidden = !active;
+        panel.classList.toggle("is-active", active);
+      });
+      if (persist) {
+        try {
+          localStorage.setItem(storageKey, tabButtons[safeIdx].key);
+        } catch (_e) {}
+      }
+    };
+
+    tabButtons.forEach(({ btn }, idx) => {
+      btn.addEventListener("click", () => activate(idx, { persist: true }));
+      btn.addEventListener("keydown", (event) => {
+        if (event.key === "ArrowRight") {
+          event.preventDefault();
+          const next = (idx + 1) % tabButtons.length;
+          activate(next, { persist: true });
+          tabButtons[next].btn.focus();
+        } else if (event.key === "ArrowLeft") {
+          event.preventDefault();
+          const prev = (idx - 1 + tabButtons.length) % tabButtons.length;
+          activate(prev, { persist: true });
+          tabButtons[prev].btn.focus();
+        }
+      });
+    });
+
+    let initialIdx = 0;
+    try {
+      const savedKey = localStorage.getItem(storageKey);
+      if (savedKey) {
+        const found = tabButtons.findIndex((item) => item.key === savedKey);
+        if (found >= 0) initialIdx = found;
+      }
+    } catch (_e) {}
+
+    bottomGrid.prepend(tabBar);
+    activate(initialIdx, { persist: false });
+  }
+
+  /**
    * 6. 接线图增强：设备快搜框 + 右下角可拖拽 Minimap + 紧凑图例 + 负载热力色与越限脉冲 + 首次默认选中
    */
   let lastDiagramHeatSig = "";
@@ -3259,6 +3373,7 @@
     enhanceCurveCanvases();
     enhanceDiagramSelectionActions();
     ensureOverviewLiveEnhancements();
+    enhanceOverviewBottomTabs();
     enhanceDiagramHudAndMinimap();
 
     const pageMain = document.querySelector(".page-main");
@@ -3274,6 +3389,7 @@
           enhanceGenericTableCsvExports();
           enhanceCurveCanvases();
           enhanceDiagramSelectionActions();
+          enhanceOverviewBottomTabs();
           runActivePageEnhancementTick();
         });
       });

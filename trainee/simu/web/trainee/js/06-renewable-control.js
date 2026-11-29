@@ -1419,6 +1419,7 @@ function renderRenewableMetricAvailability(metrics = {}) {
     card.hidden = !alwaysVisible
       && !renewableMetricGroupAvailable(metrics, card.dataset.renewableMetricGroup || "");
   });
+  applyRenewableTrendSeriesFilters(metrics);
 }
 
 const renewableTrendSeriesValueNodes = new Map();
@@ -1436,14 +1437,23 @@ function formatRenewableTrendSeriesLiveValue(rawText, unit = "") {
 function renderRenewableTrendSeriesValues(metricText = {}) {
   const latestMap = metricText && typeof metricText === "object" ? metricText : {};
   state.renewableControl.lastMetricText = latestMap;
+  // 同步镜像型指标单元格（如系统表内的环境风速与太阳辐照，不与左上环境栏冲突）
+  document.querySelectorAll("[data-metric-mirror-value]").forEach((node) => {
+    const mirrorId = node.dataset.metricMirrorValue || "";
+    if (!mirrorId) return;
+    const next = String(latestMap[mirrorId] ?? "--");
+    if (node.textContent !== next) node.textContent = next;
+  });
   if (!renewableTrendSeriesValueNodes.size) return;
-  renewableTrendSeriesValueNodes.forEach(({ node, unit, item, baseTitle }, metricId) => {
-    const formatted = formatRenewableTrendSeriesLiveValue(latestMap[metricId], unit);
-    if (node.textContent !== formatted) {
+  renewableTrendSeriesValueNodes.forEach(({ node, unit, item, baseTitle, keepRaw }, metricId) => {
+    const formatted = keepRaw
+      ? String(latestMap[metricId] ?? "--")
+      : formatRenewableTrendSeriesLiveValue(latestMap[metricId], unit);
+    if (node && !keepRaw && node.textContent !== formatted) {
       node.textContent = formatted;
       node.classList.toggle("is-empty", formatted === "--");
     }
-    const nextTitle = formatted === "--" ? baseTitle : `${baseTitle}: ${formatted}`;
+    const nextTitle = formatted === "--" ? baseTitle : `${baseTitle}: ${formatRenewableTrendSeriesLiveValue(latestMap[metricId], unit)}`;
     if (item && item.title !== nextTitle) {
       item.title = nextTitle;
     }
@@ -1451,84 +1461,90 @@ function renderRenewableTrendSeriesValues(metricText = {}) {
 }
 
 function renderRenewableTrendSeriesTree() {
-  const container = $("renewableTrendSeriesGroups");
-  if (!container || container.dataset.rendered === "true") return;
-  const treeHtml = RENEWABLE_TREND_SCOPE_DEFS.map((scope) => {
-    const devices = [];
-    RENEWABLE_TREND_SERIES_DEFS
-      .filter((series) => series.scope === scope.key)
-      .forEach((series) => {
-        let device = devices.find((candidate) => candidate.key === series.device);
-        if (!device) {
-          device = { key: series.device, label: series.deviceLabel, series: [] };
-          devices.push(device);
-        }
-        device.series.push(series);
-      });
-    const deviceHtml = devices.map((device) => {
-      const seriesHtml = device.series.map((series) => {
-        const checked = RENEWABLE_TREND_DEFAULT_VISIBLE_SERIES.has(series.key) ? " checked" : "";
-        const styleClass = `is-${series.style || "power"}`;
-        const searchText = [
-          scope.label,
-          device.label,
-          series.curveLabel,
-          series.label,
-          series.key,
-          series.metricId,
-        ].filter(Boolean).join(" ");
-        return `
-          <label
-            class="renewable-trend-series-item"
-            data-renewable-series-group="${escapeHtml(series.group)}"
-            data-renewable-series-metric="${escapeHtml(series.metricId)}"
-            data-renewable-series-search="${escapeHtml(searchText)}"
-            data-renewable-series-base-title="${escapeHtml(series.label)}"
-            title="${escapeHtml(series.label)}"
-          >
-            <input type="checkbox" data-chart-toggle="renewableTrend" data-chart-series="${escapeHtml(series.key)}"${checked} />
-            <i class="renewable-trend-series-swatch ${styleClass}" style="--renewable-series-color: ${escapeHtml(series.color)}"></i>
-            <span class="renewable-trend-series-label">${escapeHtml(series.curveLabel)}</span>
-            <span
-              class="renewable-trend-series-value is-empty"
-              data-renewable-series-value="${escapeHtml(series.metricId)}"
-              data-renewable-series-unit="${escapeHtml(series.unit || "")}"
-              data-i18n-skip="true"
-            >--</span>
-          </label>
-        `;
-      }).join("");
-      return `
-        <details class="renewable-trend-series-device" data-renewable-series-device="${escapeHtml(device.key)}">
-          <summary><span>${escapeHtml(device.label)}</span><small>${device.series.length}</small></summary>
-          <div class="renewable-trend-series-list">${seriesHtml}</div>
-        </details>
-      `;
-    }).join("");
-    const open = scope.key === "ac" ? " open" : "";
-    return `
-      <details class="renewable-trend-series-group" data-renewable-series-scope="${escapeHtml(scope.key)}"${open}>
-        <summary><span>${escapeHtml(scope.label)}</span><small>${devices.length}</small></summary>
-        <div class="renewable-trend-series-devices">${deviceHtml}</div>
-      </details>
-    `;
-  }).join("");
-  container.innerHTML = `${treeHtml}
-    <div id="renewableTrendSeriesEmpty" class="renewable-trend-series-empty" hidden>没有匹配的曲线</div>
-  `;
-  container.dataset.rendered = "true";
+  const metricsPanel = document.getElementById("renewableMetricsPanel")
+    || document.querySelector(".renewable-metrics-panel");
+  if (!metricsPanel || metricsPanel.dataset.curveMerged === "true") return;
+
+  const scopeLabels = Object.fromEntries(RENEWABLE_TREND_SCOPE_DEFS.map((s) => [s.key, s.label]));
   renewableTrendSeriesValueNodes.clear();
-  container.querySelectorAll("[data-renewable-series-value]").forEach((node) => {
-    const metricId = node.dataset.renewableSeriesValue || "";
+
+  const escapeSelectorId = (raw) => (
+    typeof CSS !== "undefined" && typeof CSS.escape === "function"
+      ? CSS.escape(raw)
+      : String(raw).replace(/[^a-zA-Z0-9_-]/g, "\\$&")
+  );
+  RENEWABLE_TREND_SERIES_DEFS.forEach((series) => {
+    const metricId = series.metricId || "";
     if (!metricId) return;
-    const item = node.closest(".renewable-trend-series-item");
+    const escapedId = escapeSelectorId(metricId);
+    let td = metricsPanel.querySelector(`td#${escapedId}`);
+    let isMirror = false;
+    if (!td) {
+      td = metricsPanel.querySelector(`td[data-metric-mirror="${escapedId}"]`);
+      isMirror = Boolean(td);
+    }
+    if (!td) return;
+
+    const currentText = td.textContent || "--";
+    if (!isMirror) {
+      td.removeAttribute("id");
+    }
+    td.classList.add("renewable-metric-has-curve");
+
+    const checked = RENEWABLE_TREND_DEFAULT_VISIBLE_SERIES.has(series.key);
+    const styleClass = `is-${series.style || "power"}`;
+    const searchText = [
+      scopeLabels[series.scope] || "",
+      series.deviceLabel,
+      series.curveLabel,
+      series.label,
+      series.key,
+      metricId,
+    ].filter(Boolean).join(" ");
+
+    const label = document.createElement("label");
+    label.className = "renewable-trend-series-item renewable-metric-curve-cell";
+    label.dataset.renewableSeriesGroup = series.group || "";
+    label.dataset.renewableSeriesScope = series.scope || "";
+    label.dataset.renewableSeriesMetric = metricId;
+    label.dataset.renewableSeriesSearch = searchText;
+    label.dataset.renewableSeriesBaseTitle = series.label || "";
+    label.title = series.label || "";
+    label.style.setProperty("--renewable-series-color", series.color || "var(--teal)");
+
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.dataset.chartToggle = "renewableTrend";
+    input.dataset.chartSeries = series.key;
+    input.checked = checked;
+
+    const swatch = document.createElement("i");
+    swatch.className = `renewable-trend-series-swatch ${styleClass}`;
+    swatch.setAttribute("aria-hidden", "true");
+
+    const valSpan = document.createElement("span");
+    valSpan.className = "renewable-metric-val";
+    valSpan.dataset.i18nSkip = "true";
+    if (isMirror) {
+      valSpan.dataset.metricMirrorValue = metricId;
+    } else {
+      valSpan.id = metricId;
+    }
+    valSpan.textContent = currentText;
+
+    label.append(input, swatch, valSpan);
+    td.replaceChildren(label);
+
     renewableTrendSeriesValueNodes.set(metricId, {
-      node,
-      unit: node.dataset.renewableSeriesUnit || "",
-      item,
-      baseTitle: item?.dataset.renewableSeriesBaseTitle || item?.title || "",
+      node: valSpan,
+      unit: series.unit || "",
+      item: label,
+      baseTitle: series.label || "",
+      keepRaw: true,
     });
   });
+
+  metricsPanel.dataset.curveMerged = "true";
   if (state.renewableControl?.lastMetricText) {
     renderRenewableTrendSeriesValues(state.renewableControl.lastMetricText);
   }
@@ -1556,9 +1572,10 @@ function renewableTrendSeriesFilterText(value) {
     .toLocaleLowerCase("zh-CN");
 }
 
-function renewableTrendBatchSeriesInputs(metrics = {}) {
+function renewableTrendBatchSeriesInputs(metrics = {}, { activeScopeOnly = false } = {}) {
   renderRenewableTrendSeriesTree();
   const query = renewableTrendSeriesFilterText(state.renewableTrendSeriesFilter);
+  const activeScope = state.renewableControl?.metricTab || "ac";
   return Array.from(document.querySelectorAll(".renewable-trend-series-item"))
     .map((item) => {
       const input = item.querySelector('input[data-chart-toggle="renewableTrend"]');
@@ -1568,14 +1585,16 @@ function renewableTrendBatchSeriesInputs(metrics = {}) {
       );
       const searchText = renewableTrendSeriesFilterText(item.dataset.renewableSeriesSearch || "");
       const keywordMatches = !query || searchText.includes(query);
-      return input && available && keywordMatches ? input : null;
+      const scopeMatches = !activeScopeOnly || query || (item.dataset.renewableSeriesScope || "") === activeScope;
+      return input && available && keywordMatches && scopeMatches ? input : null;
     })
     .filter(Boolean);
 }
 
 function setRenewableTrendBatchSeriesVisibility(visible, metrics = {}) {
   const chartKey = "renewableTrend";
-  const inputs = renewableTrendBatchSeriesInputs(metrics);
+  // 全选默认作用于当前分类 Tab（避免一次勾选 84 条）；清空则一键清空当前筛选或全部已选曲线
+  const inputs = renewableTrendBatchSeriesInputs(metrics, { activeScopeOnly: Boolean(visible) });
   if (!inputs.length) {
     applyRenewableTrendSeriesFilters(metrics);
     return;
@@ -1631,52 +1650,75 @@ function applyRenewableTrendSeriesFilters(metrics = {}) {
   }
   if (selectedOnlyInput) selectedOnlyInput.checked = selectedOnly;
 
+  const activeScope = state.renewableControl?.metricTab || "ac";
+  const scopeSelectedCounts = { ac: 0, dc: 0, hydrogen: 0, system: 0 };
   const items = Array.from(document.querySelectorAll(".renewable-trend-series-item"));
-  let visibleCount = 0;
   items.forEach((item) => {
     const input = item.querySelector('input[data-chart-toggle="renewableTrend"]');
-    const available = renewableMetricGroupAvailable(
-      metrics,
-      item.dataset.renewableSeriesGroup || "",
-    );
-    const searchText = renewableTrendSeriesFilterText(item.dataset.renewableSeriesSearch || "");
-    if (!input) {
-      item.hidden = true;
-      return;
+    const available = renewableMetricGroupAvailable(metrics, item.dataset.renewableSeriesGroup || "");
+    const scopeKey = item.dataset.renewableSeriesScope || "";
+    if (input && available && input.checked && Object.prototype.hasOwnProperty.call(scopeSelectedCounts, scopeKey)) {
+      scopeSelectedCounts[scopeKey] += 1;
     }
-    const keywordMatches = !query || searchText.includes(query);
-    const selectionMatches = !selectedOnly || input.checked;
-    item.hidden = !available || !keywordMatches || !selectionMatches;
-    if (!item.hidden) visibleCount += 1;
+    const td = item.closest("td");
+    if (td) td.classList.toggle("is-curve-checked", Boolean(input?.checked && available));
   });
 
-  const batchInputs = renewableTrendBatchSeriesInputs(metrics);
-  const batchSelectedCount = batchInputs.filter((input) => input.checked).length;
+  // 更新 4 个分类 Tab 上的已选曲线小徽标
+  document.querySelectorAll("[data-renewable-metric-tab]").forEach((btn) => {
+    const key = btn.dataset.renewableMetricTab || "";
+    const cnt = scopeSelectedCounts[key] || 0;
+    let badge = btn.querySelector(".renewable-metric-tab-count");
+    if (!badge) {
+      badge = document.createElement("small");
+      badge.className = "renewable-metric-tab-count";
+      btn.appendChild(badge);
+    }
+    badge.textContent = cnt > 0 ? String(cnt) : "";
+    badge.hidden = cnt <= 0;
+  });
+
+  // 按当前关键字与“仅已选”过滤左侧统计指标行
+  const filterActive = Boolean(query || selectedOnly);
+  let activePaneVisibleRows = 0;
+  document.querySelectorAll("[data-renewable-metric-pane]").forEach((pane) => {
+    const paneScope = pane.dataset.renewableMetricPane || "";
+    pane.querySelectorAll("tbody tr[data-renewable-metric-group]").forEach((row) => {
+      const alwaysVisible = row.dataset.renewableMetricAlways === "true";
+      const groupAvailable = alwaysVisible || renewableMetricGroupAvailable(metrics, row.dataset.renewableMetricGroup || "");
+      if (!groupAvailable) {
+        row.hidden = true;
+        return;
+      }
+      const rowItems = Array.from(row.querySelectorAll(".renewable-trend-series-item"));
+      const rowTitle = renewableTrendSeriesFilterText(row.querySelector("th")?.textContent || "");
+      const keywordMatches = !query
+        || rowTitle.includes(query)
+        || rowItems.some((it) => renewableTrendSeriesFilterText(it.dataset.renewableSeriesSearch || "").includes(query));
+      const selectionMatches = !selectedOnly
+        || rowItems.some((it) => Boolean(it.querySelector('input[data-chart-toggle="renewableTrend"]')?.checked));
+      row.hidden = !keywordMatches || !selectionMatches;
+      if (!row.hidden && paneScope === activeScope) {
+        activePaneVisibleRows += 1;
+      }
+    });
+  });
+
+  const allBatchInputs = renewableTrendBatchSeriesInputs(metrics, { activeScopeOnly: false });
+  const scopeBatchInputs = renewableTrendBatchSeriesInputs(metrics, { activeScopeOnly: true });
+  const allSelectedCount = allBatchInputs.filter((input) => input.checked).length;
+  const scopeSelectedCount = scopeBatchInputs.filter((input) => input.checked).length;
   if (clearAllButton) {
-    clearAllButton.disabled = batchInputs.length === 0 || batchSelectedCount === 0;
+    clearAllButton.disabled = allBatchInputs.length === 0 || allSelectedCount === 0;
   }
   if (selectAllButton) {
-    selectAllButton.disabled = batchInputs.length === 0 || batchSelectedCount === batchInputs.length;
+    selectAllButton.disabled = scopeBatchInputs.length === 0 || scopeSelectedCount === scopeBatchInputs.length;
   }
-
-  const filterActive = Boolean(query || selectedOnly);
-  document.querySelectorAll(".renewable-trend-series-device").forEach((device) => {
-    const hasVisibleSeries = Array.from(device.querySelectorAll(".renewable-trend-series-item"))
-      .some((item) => !item.hidden);
-    device.hidden = !hasVisibleSeries;
-    if (hasVisibleSeries && filterActive) device.open = true;
-  });
-  document.querySelectorAll(".renewable-trend-series-group").forEach((scope) => {
-    const hasVisibleDevice = Array.from(scope.querySelectorAll(".renewable-trend-series-device"))
-      .some((device) => !device.hidden);
-    scope.hidden = !hasVisibleDevice;
-    if (hasVisibleDevice && filterActive) scope.open = true;
-  });
 
   const empty = $("renewableTrendSeriesEmpty");
   if (empty) {
-    empty.textContent = filterActive ? "没有匹配的曲线" : "暂无可用曲线";
-    empty.hidden = visibleCount > 0;
+    empty.textContent = filterActive ? "当前分类无匹配曲线" : "暂无可用曲线";
+    empty.hidden = !filterActive || activePaneVisibleRows > 0;
   }
 }
 

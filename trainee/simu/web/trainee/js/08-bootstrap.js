@@ -934,6 +934,7 @@ document.querySelectorAll("[data-renewable-metric-tab]").forEach((button) => {
     if (!["ac", "dc", "system", "hydrogen"].includes(tabKey)) return;
     state.renewableControl.metricTab = tabKey;
     renderRenewableMetricTabs();
+    applyRenewableTrendSeriesFilters(state.renewableControl.lastPlan?.metrics || {});
   });
 });
 document.querySelectorAll("[data-renewable-parameter-tab]").forEach((button) => {
@@ -1172,9 +1173,11 @@ if (renewableTrendSelectAll) {
   });
 }
 applyRenewableTrendSeriesFilters(state.renewableControl.lastPlan?.metrics || {});
-const renewableTrendSeriesPanel = $("renewableTrendSeriesPanel");
-if (renewableTrendSeriesPanel) {
-  renewableTrendSeriesPanel.addEventListener("change", (event) => {
+const renewableTrendSeriesHost = $("renewableMetricsPanel")
+  || $("renewableTrendSeriesPanel")
+  || document.querySelector(".renewable-metrics-panel");
+if (renewableTrendSeriesHost) {
+  renewableTrendSeriesHost.addEventListener("change", (event) => {
     const input = event.target instanceof HTMLInputElement
       ? event.target.closest('input[data-chart-toggle="renewableTrend"][data-chart-series]')
       : null;

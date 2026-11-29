@@ -60,9 +60,9 @@
         }
       } catch (_e) {}
     </script>
-    <link rel="stylesheet" href="/styles.css?v=20261128-ui-polish2" />
-    <link rel="stylesheet" href="/themes-common.css?v=20261128-ui-polish2" />
-    <link rel="stylesheet" href="/scada-cockpit.css?v=20261128-ui-polish2" />
+    <link rel="stylesheet" href="/styles.css?v=20261129-ui-fix" />
+    <link rel="stylesheet" href="/themes-common.css?v=20261129-ui-fix" />
+    <link rel="stylesheet" href="/scada-cockpit.css?v=20261129-ui-fix" />
   </head>
   <body>
     <div class="app-shell" data-default-page="screen">
@@ -993,16 +993,35 @@
                 <div class="renewable-last-action"><span id="renewableLastActionLabel">最近计算</span><strong id="renewableLastSent">--</strong></div>
               </section>
 
-              <section class="panel renewable-metrics-panel">
+              <section id="renewableMetricsPanel" class="panel renewable-metrics-panel">
                 <div class="panel-head">
-                  <h2>统计指标</h2>
-                  <span>实时 / 目标</span>
+                  <h2>统计指标 · 曲线</h2>
+                  <span id="renewableTrendSeriesSummary" class="mono-cell">0 / 0</span>
                 </div>
                 <div id="renewableMetricTabs" class="renewable-metric-tabs" role="tablist" aria-label="统计指标范围">
                   <button id="renewableMetricTabAc" type="button" class="is-active" role="tab" data-renewable-metric-tab="ac" aria-controls="renewableMetricPaneAc" aria-selected="true">交流</button>
                   <button id="renewableMetricTabDc" type="button" role="tab" data-renewable-metric-tab="dc" aria-controls="renewableMetricPaneDc" aria-selected="false">直流</button>
                   <button id="renewableMetricTabHydrogen" type="button" role="tab" data-renewable-metric-tab="hydrogen" aria-controls="renewableMetricPaneHydrogen" aria-selected="false">氢能</button>
                   <button id="renewableMetricTabSystem" type="button" role="tab" data-renewable-metric-tab="system" aria-controls="renewableMetricPaneSystem" aria-selected="false">系统</button>
+                </div>
+                <div class="renewable-trend-series-tools is-merged">
+                  <label class="renewable-trend-series-search">
+                    <input
+                      id="renewableTrendSeriesFilter"
+                      type="search"
+                      placeholder="过滤指标/曲线"
+                      autocomplete="off"
+                      aria-label="按关键字过滤指标与曲线"
+                    />
+                  </label>
+                  <div class="renewable-trend-series-actions" role="group" aria-label="曲线显示与批量选择">
+                    <label class="renewable-trend-series-toggle" for="renewableTrendSelectedOnly" title="只显示已勾选绘制曲线的指标">
+                      <input id="renewableTrendSelectedOnly" type="checkbox" />
+                      <span>已选</span>
+                    </label>
+                    <button id="renewableTrendClearAll" type="button" class="renewable-trend-series-action" title="清空已勾选的全部曲线">清空</button>
+                    <button id="renewableTrendSelectAll" type="button" class="renewable-trend-series-action" title="全选当前分类可见曲线">全选</button>
+                  </div>
                 </div>
                 <div class="renewable-metric-panes">
                   <section id="renewableMetricPaneAc" class="renewable-metric-pane is-active" role="tabpanel" data-renewable-metric-pane="ac" aria-labelledby="renewableMetricTabAc">
@@ -1077,6 +1096,8 @@
                           <tr data-renewable-metric-group="system-diesel"><th scope="row">柴发下限<span class="renewable-metric-unit">（kW）</span></th><td id="renewableTotalDieselMinKw">--</td><td class="renewable-metric-empty">--</td></tr>
                           <tr data-renewable-metric-group="system-load"><th scope="row">负荷<span class="renewable-metric-unit">（kW）</span></th><td id="renewableTotalLoadKw">--</td><td class="renewable-metric-empty">--</td></tr>
                           <tr data-renewable-metric-group="system-acdc"><th scope="row">ACDC变流<span class="renewable-metric-unit">（kW）</span></th><td id="renewableAcdcCurrentKw">--</td><td id="renewableAcdcTargetKw">--</td></tr>
+                          <tr data-renewable-metric-group="system-environment" data-renewable-metric-always="true"><th scope="row">环境风速<span class="renewable-metric-unit">（m/s）</span></th><td data-metric-mirror="renewableObservedWindSpeed">--</td><td class="renewable-metric-empty">--</td></tr>
+                          <tr data-renewable-metric-group="system-environment" data-renewable-metric-always="true"><th scope="row">太阳辐照<span class="renewable-metric-unit">（W/m²）</span></th><td data-metric-mirror="renewableObservedSolarIrradiance">--</td><td class="renewable-metric-empty">--</td></tr>
                         </tbody>
                       </table>
                     </div>
@@ -1092,6 +1113,8 @@
                           <tr data-renewable-metric-group="hydrogen-fuel-cell"><th scope="row">燃料电池功率<span class="renewable-metric-unit">（kW）</span></th><td id="renewableFuelCellCurrentKw">--</td><td id="renewableFuelCellTargetKw">--</td></tr>
                           <tr data-renewable-metric-group="hydrogen-fuel-cell"><th scope="row">耗氢流量<span class="renewable-metric-unit">（Nm³/h）</span></th><td id="renewableFuelCellFlowCurrentNm3h">--</td><td id="renewableFuelCellFlowTargetNm3h">--</td></tr>
                           <tr data-renewable-metric-group="hydrogen-storage"><th scope="row">储氢罐压力<span class="renewable-metric-unit">（MPa）</span></th><td id="renewableHydrogenStoragePressureMpa">--</td><td class="renewable-metric-empty">--</td></tr>
+                          <tr data-renewable-metric-group="hydrogen-storage"><th scope="row">储氢压力下限<span class="renewable-metric-unit">（MPa）</span></th><td id="renewableHydrogenStoragePressureLowGuardMpa">--</td><td class="renewable-metric-empty">--</td></tr>
+                          <tr data-renewable-metric-group="hydrogen-storage"><th scope="row">储氢压力上限<span class="renewable-metric-unit">（MPa）</span></th><td id="renewableHydrogenStoragePressureHighGuardMpa">--</td><td class="renewable-metric-empty">--</td></tr>
                           <tr data-renewable-metric-group="hydrogen-storage"><th scope="row">储氢罐总储气量<span class="renewable-metric-unit">（Nm³）</span></th><td id="renewableHydrogenStorageGasQuantityNm3">--</td><td class="renewable-metric-empty">--</td></tr>
                           <tr data-renewable-metric-group="hydrogen-storage"><th scope="row">储氢罐SOC<span class="renewable-metric-unit">（%）</span></th><td id="renewableHydrogenStorageSoc">--</td><td class="renewable-metric-empty">--</td></tr>
                           <tr data-renewable-metric-group="hydrogen-storage"><th scope="row">储氢罐净流量<span class="renewable-metric-unit">（Nm³/h）</span></th><td id="renewableHydrogenStorageFlowNm3h">--</td><td class="renewable-metric-empty">--</td></tr>
@@ -1100,6 +1123,7 @@
                     </div>
                   </section>
                 </div>
+                <div id="renewableTrendSeriesEmpty" class="renewable-trend-series-empty" hidden>没有匹配的指标或曲线</div>
               </section>
             </aside>
 
@@ -1167,36 +1191,7 @@
                       </label>
                     </div>
                   </div>
-                  <div id="renewableTrendWorkspace" class="renewable-trend-workspace">
-                    <aside id="renewableTrendSeriesPanel" class="renewable-trend-series-panel" aria-label="曲线选择">
-                      <div class="renewable-trend-series-head">
-                        <strong>曲线</strong>
-                        <span id="renewableTrendSeriesSummary">0 / 0</span>
-                      </div>
-                      <div class="renewable-trend-series-tools">
-                        <label class="renewable-trend-series-search">
-                          <input
-                            id="renewableTrendSeriesFilter"
-                            type="search"
-                            placeholder="关键字过滤"
-                            autocomplete="off"
-                            aria-label="按关键字过滤曲线"
-                          />
-                        </label>
-                        <div class="renewable-trend-series-actions" role="group" aria-label="曲线显示与批量选择">
-                          <label class="renewable-trend-series-toggle" for="renewableTrendSelectedOnly" title="只显示当前已选择的曲线">
-                            <input
-                              id="renewableTrendSelectedOnly"
-                              type="checkbox"
-                            />
-                            <span>显示选中</span>
-                          </label>
-                          <button id="renewableTrendClearAll" type="button" class="renewable-trend-series-action" title="取消选择当前过滤命中的全部曲线">清空所有</button>
-                          <button id="renewableTrendSelectAll" type="button" class="renewable-trend-series-action" title="选择当前过滤命中的全部曲线">选择所有</button>
-                        </div>
-                      </div>
-                      <div id="renewableTrendSeriesGroups" class="renewable-trend-series-groups"></div>
-                    </aside>
+                  <div id="renewableTrendWorkspace" class="renewable-trend-workspace is-wide">
                     <div class="renewable-trend-chart-surface">
                       <div id="renewableTrendLegend" class="renewable-trend-inline-legend" aria-label="已选曲线图例，点击显示或隐藏对应曲线" hidden></div>
                       <canvas id="renewableTrendChart" width="1500" height="320" aria-label="新能源控制综合功率与储能SOC趋势"></canvas>
@@ -1880,16 +1875,16 @@
       </div>
     </dialog>
     <div id="uiToastContainer" class="ui-toast-container" aria-live="polite" aria-atomic="false"></div>
-    <script defer src="/js/00-i18n.js?v=20261128-ui-polish2"></script>
-    <script defer src="/js/01-state-core.js?v=20261128-ui-polish2"></script>
-    <script defer src="/js/02-diagram-core.js?v=20261128-ui-polish2"></script>
-    <script defer src="/js/03-diagram-editor.js?v=20261128-ui-polish2"></script>
-    <script defer src="/js/04-receive-models.js?v=20261128-ui-polish2"></script>
-    <script defer src="/js/05-curves.js?v=20261128-ui-polish2"></script>
-    <script defer src="/js/06-renewable-control.js?v=20261128-ui-polish2"></script>
-    <script defer src="/js/07-measurements-commands.js?v=20261128-ui-polish2"></script>
-    <script defer src="/js/08-bootstrap.js?v=20261128-ui-polish2"></script>
-    <script defer src="/js/09-ux-enhancements.js?v=20261128-ui-polish2"></script>
-    <script defer src="/js/10-scada-cockpit.js?v=20261128-ui-polish2"></script>
+    <script defer src="/js/00-i18n.js?v=20261129-ui-fix"></script>
+    <script defer src="/js/01-state-core.js?v=20261129-ui-fix"></script>
+    <script defer src="/js/02-diagram-core.js?v=20261129-ui-fix"></script>
+    <script defer src="/js/03-diagram-editor.js?v=20261129-ui-fix"></script>
+    <script defer src="/js/04-receive-models.js?v=20261129-ui-fix"></script>
+    <script defer src="/js/05-curves.js?v=20261129-ui-fix"></script>
+    <script defer src="/js/06-renewable-control.js?v=20261129-ui-fix"></script>
+    <script defer src="/js/07-measurements-commands.js?v=20261129-ui-fix"></script>
+    <script defer src="/js/08-bootstrap.js?v=20261129-ui-fix"></script>
+    <script defer src="/js/09-ux-enhancements.js?v=20261129-ui-fix"></script>
+    <script defer src="/js/10-scada-cockpit.js?v=20261129-ui-fix"></script>
   </body>
 </html>

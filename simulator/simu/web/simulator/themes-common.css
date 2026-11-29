@@ -1791,7 +1791,7 @@ button[disabled].primary {
 }
 
 .renewable-trend-workspace {
-  grid-template-columns: minmax(196px, 224px) minmax(0, 1fr) !important;
+  grid-template-columns: minmax(0, 1fr) !important;
 }
 
 .renewable-trend-series-head {
@@ -2821,6 +2821,370 @@ table td select:invalid {
   padding: 0 7px !important;
   font-size: 11.5px !important;
   line-height: 22px !important;
+}
+
+/* ==========================================================================
+   11. 能流总览底部分页标签融合卡片（当前控制指令 / 最新运行事件 全宽切换）
+   ========================================================================== */
+.overview-bottom-grid.ux-overview-bottom-tabbed {
+  display: flex !important;
+  flex-direction: column !important;
+  grid-template-columns: none !important;
+  gap: 0 !important;
+  min-height: 0 !important;
+  overflow: hidden !important;
+  border-radius: var(--radius-md) !important;
+  border: 1px solid color-mix(in srgb, var(--teal) 18%, var(--line)) !important;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--surface) 84%, transparent) 0%,
+    color-mix(in srgb, var(--surface) 74%, transparent) 100%
+  ) !important;
+  backdrop-filter: blur(14px) saturate(1.25);
+  box-shadow:
+    inset 0 1px 0 var(--eth-glass-sheen),
+    var(--eth-glow-soft) !important;
+}
+
+:root[data-color-scheme="light"] .overview-bottom-grid.ux-overview-bottom-tabbed {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.88) 0%,
+    rgba(255, 255, 255, 0.78) 100%
+  ) !important;
+  border-color: color-mix(in srgb, var(--teal) 18%, rgba(255, 255, 255, 0.92)) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 8px 26px -12px rgba(15, 23, 42, 0.12),
+    0 0 20px -10px color-mix(in srgb, var(--teal) 16%, transparent) !important;
+}
+
+.overview-bottom-grid.ux-overview-bottom-tabbed > .overview-bottom-column-splitter {
+  display: none !important;
+}
+
+.ux-overview-bottom-tabbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: 0 0 auto;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--teal) 14%, var(--line));
+  background: color-mix(in srgb, var(--surface-subtle) 62%, transparent);
+}
+
+.ux-overview-bottom-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ux-overview-bottom-tab {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  height: 26px !important;
+  min-height: 26px !important;
+  padding: 0 10px !important;
+  border-radius: 8px !important;
+  border: 1px solid transparent !important;
+  background: transparent !important;
+  color: var(--muted) !important;
+  font-size: 12.5px !important;
+  font-weight: 500 !important;
+  line-height: 1 !important;
+  white-space: nowrap !important;
+  cursor: pointer;
+}
+
+.ux-overview-bottom-tab:hover {
+  color: var(--ink) !important;
+  background: color-mix(in srgb, var(--teal) 10%, var(--surface-subtle)) !important;
+  border-color: color-mix(in srgb, var(--teal) 26%, transparent) !important;
+}
+
+.ux-overview-bottom-tab.is-active {
+  color: var(--teal) !important;
+  font-weight: 600 !important;
+  border-color: color-mix(in srgb, var(--teal) 54%, transparent) !important;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--teal) 20%, transparent) 0%,
+    color-mix(in srgb, var(--teal) 10%, transparent) 100%
+  ) !important;
+  box-shadow: 0 0 12px -4px color-mix(in srgb, var(--teal) 38%, transparent) !important;
+}
+
+:root[data-color-scheme="dark"] .ux-overview-bottom-tab.is-active {
+  color: #f0f9ff !important;
+}
+
+.ux-overview-tab-ico {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.85;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.88;
+}
+
+.ux-overview-tab-title {
+  margin: 0 !important;
+  padding: 0 !important;
+  font-size: 12.5px !important;
+  font-weight: inherit !important;
+  line-height: 1 !important;
+  color: inherit !important;
+}
+
+.ux-overview-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 9999px;
+  font-size: 11px !important;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--surface) 74%, transparent);
+  border: 1px solid var(--line);
+}
+
+.ux-overview-bottom-tab.is-active .ux-overview-tab-badge {
+  color: var(--teal);
+  border-color: color-mix(in srgb, var(--teal) 45%, transparent);
+  background: color-mix(in srgb, var(--teal) 14%, var(--surface));
+}
+
+:root[data-color-scheme="dark"] .ux-overview-bottom-tab.is-active .ux-overview-tab-badge {
+  color: #bae6fd;
+}
+
+.overview-bottom-grid.ux-overview-bottom-tabbed > .ux-overview-bottom-pane {
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  width: 100% !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  backdrop-filter: none !important;
+  box-shadow: none !important;
+  padding: 6px 10px 8px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
+}
+
+.overview-bottom-grid.ux-overview-bottom-tabbed > .ux-overview-bottom-pane[hidden] {
+  display: none !important;
+}
+
+.overview-bottom-grid.ux-overview-bottom-tabbed > .ux-overview-bottom-pane > .panel-head {
+  display: none !important;
+}
+
+/* ==========================================================================
+   12. 学员端新能源控制：左侧「统计指标 · 曲线」一体化内嵌勾选 + 右侧全宽趋势画布
+   ========================================================================== */
+.renewable-trend-workspace.is-wide {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+
+.renewable-metrics-panel .renewable-trend-series-tools.is-merged {
+  display: flex !important;
+  grid-template-columns: none !important;
+  align-items: center !important;
+  gap: 5px !important;
+  padding: 5px 8px !important;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface-subtle) 56%, transparent);
+  flex: 0 0 auto;
+}
+
+.renewable-metrics-panel .renewable-trend-series-tools.is-merged .renewable-trend-series-search {
+  flex: 1 1 80px !important;
+  min-width: 60px !important;
+  width: auto !important;
+}
+
+.renewable-metrics-panel .renewable-trend-series-tools.is-merged .renewable-trend-series-search input {
+  width: 100% !important;
+  height: 24px !important;
+  min-height: 24px !important;
+  padding: 0 7px !important;
+  font-size: 11.5px !important;
+}
+
+.renewable-metrics-panel .renewable-trend-series-tools.is-merged .renewable-trend-series-actions {
+  display: inline-flex !important;
+  grid-template-columns: none !important;
+  align-items: center !important;
+  flex: 0 0 auto !important;
+  gap: 5px !important;
+}
+
+.renewable-metrics-panel .renewable-trend-series-tools.is-merged .renewable-trend-series-toggle {
+  display: inline-flex !important;
+  align-items: center !important;
+  flex: 0 0 auto !important;
+  width: auto !important;
+  min-width: max-content !important;
+  gap: 3px !important;
+  font-size: 11px !important;
+  color: var(--muted);
+  white-space: nowrap !important;
+  cursor: pointer;
+}
+
+.renewable-metrics-panel .renewable-trend-series-tools.is-merged .renewable-trend-series-action {
+  flex: 0 0 auto !important;
+  width: auto !important;
+  min-width: max-content !important;
+  height: 22px !important;
+  min-height: 22px !important;
+  padding: 0 7px !important;
+  font-size: 11px !important;
+  line-height: 20px !important;
+  white-space: nowrap !important;
+}
+
+.renewable-metrics-panel .renewable-metric-object-column {
+  width: 38% !important;
+}
+
+.renewable-metrics-panel .renewable-metric-value-column {
+  width: 31% !important;
+}
+
+.renewable-metrics-panel .renewable-metric-table th,
+.renewable-metrics-panel .renewable-metric-table td {
+  padding: 4px 5px !important;
+  font-size: 11.5px !important;
+}
+
+.renewable-metric-tabs button {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 4px !important;
+}
+
+.renewable-metric-tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 9999px;
+  font-size: 10.5px;
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--teal);
+  background: var(--teal-soft);
+}
+
+.renewable-metric-tab-count[hidden] {
+  display: none !important;
+}
+
+.renewable-metric-table td.renewable-metric-has-curve {
+  padding: 0 !important;
+  vertical-align: middle !important;
+  transition: background-color 140ms ease;
+}
+
+.renewable-metric-table td.renewable-metric-has-curve.is-curve-checked {
+  background: color-mix(in srgb, var(--teal) 10%, transparent) !important;
+}
+
+.renewable-metric-curve-cell {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 3px !important;
+  width: 100% !important;
+  min-height: 26px !important;
+  padding: 2px 4px !important;
+  margin: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  cursor: pointer;
+  white-space: nowrap !important;
+  box-sizing: border-box !important;
+}
+
+.renewable-metric-curve-cell:hover {
+  background: color-mix(in srgb, var(--teal) 12%, transparent) !important;
+}
+
+.renewable-metric-curve-cell input[type="checkbox"] {
+  width: 13px !important;
+  height: 13px !important;
+  min-width: 13px !important;
+  min-height: 13px !important;
+  margin: 0 !important;
+  flex: 0 0 13px !important;
+  cursor: pointer;
+}
+
+.renewable-metric-curve-cell .renewable-trend-series-swatch {
+  flex: 0 0 9px !important;
+  width: 9px !important;
+  opacity: 0.92;
+  transition: opacity 140ms ease;
+}
+
+.renewable-metric-curve-cell.is-hidden .renewable-trend-series-swatch {
+  opacity: 0.34;
+}
+
+.renewable-metric-curve-cell .renewable-metric-val {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.renewable-metric-curve-cell.is-hidden .renewable-metric-val {
+  color: color-mix(in srgb, var(--ink) 78%, var(--muted));
+}
+
+/* ==========================================================================
+   13. 双端运行日志表格严格防跨列溢出重叠 + 暗色概要高可读性修复
+   ========================================================================== */
+.runtime-log-table {
+  table-layout: fixed !important;
+}
+
+.runtime-log-table th,
+.runtime-log-table td,
+.runtime-log-wrap table th,
+.runtime-log-wrap table td {
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+  vertical-align: middle !important;
+  box-sizing: border-box !important;
+}
+
+.runtime-log-table .runtime-log-detail {
+  color: color-mix(in srgb, var(--ink) 76%, var(--muted)) !important;
 }
 
 
