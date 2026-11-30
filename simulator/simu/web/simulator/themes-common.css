@@ -3190,6 +3190,515 @@ table td select:invalid {
   color: color-mix(in srgb, var(--ink) 76%, var(--muted)) !important;
 }
 
+/* ==========================================================================
+   14. 现代侧边栏高质感交互样式体系（web-ui-design/sidebar-interactions.md 6 项技巧）
+   ① 滑动指示器  ② 零跳动折叠图标轨  ③ 手风琴分组菜单
+   ④ 折叠态浮出式菜单  ⑤ 6px 隐形拖拽调宽亮轨  ⑥ 拖拽排序插入指示线
+   ========================================================================== */
+#appSidebar.app-sidebar {
+  flex: 0 0 var(--app-sidebar-width, 196px);
+  width: var(--app-sidebar-width, 196px);
+  transition: width 200ms cubic-bezier(0.2, 0, 0, 1), flex-basis 200ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+body.is-ux-col-resizing #appSidebar.app-sidebar {
+  transition: none !important;
+}
+
+#appSidebar .page-nav {
+  position: relative !important;
+  padding: 8px 6px !important;
+  gap: 6px !important;
+}
+
+/* ① 单一 GPU 合成滑动指示器（左 3px 亮竖条 + 柔和胶囊背光） */
+#appSidebar .ux-nav-indicator {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  top: 0;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--teal) 44%, transparent);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--teal) 20%, transparent) 0%,
+    color-mix(in srgb, var(--teal) 8%, transparent) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 var(--eth-glass-edge),
+    0 4px 14px -6px color-mix(in srgb, var(--teal) 42%, transparent);
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  transform: translate3d(0, 0, 0);
+  transition:
+    transform 200ms cubic-bezier(0.2, 0, 0, 1),
+    height 200ms cubic-bezier(0.2, 0, 0, 1),
+    opacity 150ms ease;
+}
+
+#appSidebar .ux-nav-indicator::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 20%;
+  bottom: 20%;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--teal);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--teal) 60%, transparent);
+}
+
+#appSidebar .ux-nav-indicator.is-ready {
+  opacity: 1;
+}
+
+/* 滑动指示器就绪后，按钮自身交出静态背光框，彻底消除重影 */
+#appSidebar[data-ux-modern-sidebar-bound="true"] .page-nav button[data-nav-page] {
+  position: relative;
+  z-index: 1;
+  height: 34px !important;
+  min-height: 34px !important;
+  padding: 0 8px 0 13px !important;
+  justify-content: flex-start !important;
+  gap: 10px !important;
+  font-size: 13px !important;
+  border-radius: 10px !important;
+  border: 1px solid transparent !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  transition: color 150ms ease, background-color 150ms ease, border-color 150ms ease !important;
+}
+
+#appSidebar[data-ux-modern-sidebar-bound="true"] .page-nav button[data-nav-page]:hover:not(.is-active) {
+  background: color-mix(in srgb, var(--teal) 9%, var(--surface-subtle)) !important;
+  border-color: color-mix(in srgb, var(--teal) 20%, transparent) !important;
+  color: var(--ink) !important;
+}
+
+#appSidebar[data-ux-modern-sidebar-bound="true"] .page-nav button[data-nav-page].is-active {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  color: var(--teal) !important;
+  font-weight: 600 !important;
+}
+
+#appSidebar[data-ux-modern-sidebar-bound="true"] .page-nav button[data-nav-page]:focus-visible {
+  outline: none !important;
+  box-shadow: inset 0 0 0 1.5px var(--teal) !important;
+}
+
+#appSidebar[data-ux-modern-sidebar-bound="true"] .nav-icon {
+  width: 18px !important;
+  height: 18px !important;
+  flex: 0 0 18px !important;
+}
+
+#appSidebar[data-ux-modern-sidebar-bound="true"] .nav-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 1;
+  max-width: 240px;
+  transition: opacity 150ms ease, max-width 200ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* ③ 手风琴分组菜单（grid-template-rows: 0fr -> 1fr 平滑过渡） */
+#appSidebar .ux-acc-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+#appSidebar .ux-acc-header {
+  width: 100% !important;
+  height: 24px !important;
+  min-height: 24px !important;
+  padding: 0 8px 0 10px !important;
+  margin: 0 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: flex-start !important;
+  gap: 5px !important;
+  border: 0 !important;
+  border-radius: 7px !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--muted) !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+  user-select: none;
+  opacity: 0.82;
+  transition: opacity 150ms ease, color 150ms ease, background-color 150ms ease !important;
+}
+
+#appSidebar .ux-acc-header:hover {
+  opacity: 1;
+  color: var(--ink) !important;
+  background: color-mix(in srgb, var(--surface-subtle) 70%, transparent) !important;
+}
+
+#appSidebar .ux-acc-caret {
+  width: 11px;
+  height: 11px;
+  flex: 0 0 11px;
+  transition: transform 180ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+#appSidebar .ux-acc-group.is-open > .ux-acc-header .ux-acc-caret {
+  transform: rotate(90deg);
+}
+
+#appSidebar .ux-acc-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+#appSidebar .ux-acc-children {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 200ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+#appSidebar .ux-acc-group.is-open > .ux-acc-children {
+  grid-template-rows: 1fr;
+}
+
+#appSidebar .ux-acc-inner {
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* ② 折叠图标轨态：图标锁定左起 19px 零跳动，文字平滑渐隐，分组头收敛为细分割线 */
+:root[data-sidebar-collapsed="true"]:not([data-sidebar-mode="overlay"]) #appSidebar.app-sidebar {
+  flex: 0 0 56px !important;
+  width: 56px !important;
+}
+
+:root[data-sidebar-collapsed="true"]:not([data-sidebar-mode="overlay"]) #appSidebar .page-nav {
+  padding: 8px 6px !important;
+  gap: 4px !important;
+}
+
+:root[data-sidebar-collapsed="true"]:not([data-sidebar-mode="overlay"]) #appSidebar[data-ux-modern-sidebar-bound="true"] .page-nav button[data-nav-page],
+:root[data-sidebar-collapsed="true"]:not([data-sidebar-mode="overlay"]) #appSidebar .app-sidebar-toggle {
+  justify-content: flex-start !important;
+  padding: 0 0 0 13px !important;
+  gap: 0 !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  overflow: hidden !important;
+}
+
+:root[data-sidebar-collapsed="true"]:not([data-sidebar-mode="overlay"]) #appSidebar[data-ux-modern-sidebar-bound="true"] .nav-label,
+:root[data-sidebar-collapsed="true"]:not([data-sidebar-mode="overlay"]) #appSidebar .app-sidebar-toggle .nav-label {
+  display: inline-block !important;
+  opacity: 0 !important;
+  max-width: 0 !important;
+  width: 0 !important;
+  overflow: hidden !important;
+  pointer-events: none !important;
+}
+
+:root[data-sidebar-collapsed="true"]:not([data-sidebar-mode="overlay"]) #appSidebar .ux-nav-drag-handle {
+  display: none !important;
+}
+
+:root[data-sidebar-collapsed="true"]:not([data-sidebar-mode="overlay"]) #appSidebar .ux-acc-children {
+  grid-template-rows: 1fr !important;
+}
+
+:root[data-sidebar-collapsed="true"]:not([data-sidebar-mode="overlay"]) #appSidebar .ux-acc-header {
+  height: 7px !important;
+  min-height: 7px !important;
+  padding: 0 !important;
+  pointer-events: none;
+  position: relative;
+}
+
+:root[data-sidebar-collapsed="true"]:not([data-sidebar-mode="overlay"]) #appSidebar .ux-acc-group:first-of-type > .ux-acc-header {
+  display: none !important;
+}
+
+:root[data-sidebar-collapsed="true"]:not([data-sidebar-mode="overlay"]) #appSidebar .ux-acc-header::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: 3px;
+  height: 1px;
+  background: var(--line);
+}
+
+:root[data-sidebar-collapsed="true"]:not([data-sidebar-mode="overlay"]) #appSidebar .ux-acc-caret,
+:root[data-sidebar-collapsed="true"]:not([data-sidebar-mode="overlay"]) #appSidebar .ux-acc-title {
+  display: none !important;
+}
+
+/* 底部收起按钮与展开态图标槽对齐，折叠零跳动 */
+#appSidebar .app-sidebar-toggle {
+  justify-content: flex-start !important;
+  padding: 0 8px 0 13px !important;
+  gap: 10px !important;
+  height: 32px !important;
+  min-height: 32px !important;
+}
+
+/* ④ 折叠态脱离文档流浮出式分组菜单（Body Portal，高不透明主题自洽） */
+.ux-sidebar-flyout {
+  position: fixed;
+  z-index: 640;
+  min-width: 178px;
+  max-width: 244px;
+  padding: 6px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--teal) 34%, var(--line-strong));
+  background: color-mix(in srgb, var(--surface) 97%, var(--bg));
+  backdrop-filter: blur(20px) saturate(1.35);
+  box-shadow:
+    inset 0 1px 0 var(--eth-glass-edge),
+    var(--shadow-modal),
+    0 0 24px -10px color-mix(in srgb, var(--teal) 34%, transparent);
+  opacity: 0;
+  transform: translate3d(-4px, 0, 0);
+  transition: opacity 140ms ease, transform 160ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+:root[data-color-scheme="light"] .ux-sidebar-flyout {
+  background: rgba(255, 255, 255, 0.97);
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    0 14px 36px -12px rgba(15, 23, 42, 0.2),
+    0 0 20px -10px color-mix(in srgb, var(--teal) 24%, transparent);
+}
+
+.ux-sidebar-flyout[hidden] {
+  display: none !important;
+}
+
+.ux-sidebar-flyout.is-open {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+.ux-flyout-head {
+  padding: 4px 8px 6px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.ux-flyout-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ux-sidebar-flyout .ux-flyout-item {
+  width: 100% !important;
+  min-width: 0 !important;
+  height: 32px !important;
+  min-height: 32px !important;
+  padding: 0 9px !important;
+  margin: 0 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: flex-start !important;
+  gap: 9px !important;
+  border: 1px solid transparent !important;
+  border-radius: 8px !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--ink) !important;
+  font-size: 12.5px !important;
+  font-weight: 500 !important;
+  cursor: pointer;
+  white-space: nowrap !important;
+  text-align: left !important;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease !important;
+}
+
+.ux-sidebar-flyout .ux-flyout-item:hover,
+.ux-sidebar-flyout .ux-flyout-item.is-hovered-origin:not(.is-active) {
+  background: color-mix(in srgb, var(--teal) 10%, var(--surface-subtle)) !important;
+  border-color: color-mix(in srgb, var(--teal) 26%, transparent) !important;
+}
+
+.ux-sidebar-flyout .ux-flyout-item.is-active {
+  background: color-mix(in srgb, var(--teal) 18%, transparent) !important;
+  border-color: color-mix(in srgb, var(--teal) 44%, transparent) !important;
+  color: var(--teal) !important;
+  font-weight: 600 !important;
+}
+
+.ux-flyout-icon {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+  opacity: 0.86;
+}
+
+.ux-flyout-item.is-active .ux-flyout-icon {
+  opacity: 1;
+  color: var(--teal);
+}
+
+.ux-flyout-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ⑤ 侧栏外缘 6px 隐形拖拽调宽热区 + 2px 主题色高亮指示线 */
+.ux-col-splitter.is-sidebar-splitter {
+  width: 6px !important;
+  flex: 0 0 6px !important;
+  margin-left: -3px !important;
+  margin-right: -3px !important;
+  background: transparent !important;
+  border: 0 !important;
+  position: relative;
+  z-index: 35 !important;
+  cursor: col-resize;
+}
+
+.ux-col-splitter.is-sidebar-splitter::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 2px;
+  border-radius: 2px;
+  background: transparent;
+  transition: background-color 150ms ease, box-shadow 150ms ease;
+}
+
+.ux-col-splitter.is-sidebar-splitter:hover::before,
+.ux-col-splitter.is-sidebar-splitter.is-dragging::before,
+.ux-col-splitter.is-sidebar-splitter:focus-visible::before {
+  background: var(--teal);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--teal) 55%, transparent);
+}
+
+.ux-col-splitter.is-sidebar-splitter .ux-col-splitter-toggle {
+  opacity: 0;
+  transition: opacity 150ms ease, transform 150ms ease;
+}
+
+.ux-col-splitter.is-sidebar-splitter:hover .ux-col-splitter-toggle,
+.ux-col-splitter.is-sidebar-splitter.is-target-hidden .ux-col-splitter-toggle {
+  opacity: 1;
+}
+
+/* ⑥ 拖拽排序句柄、幽灵占位与 2px 插入指示线（带端点圆点） */
+#appSidebar .ux-nav-drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 20px;
+  flex: 0 0 16px;
+  margin-left: auto;
+  color: var(--muted);
+  opacity: 0;
+  cursor: grab;
+  border-radius: 4px;
+  transition: opacity 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+
+#appSidebar .page-nav button[data-nav-page]:hover .ux-nav-drag-handle,
+#appSidebar .page-nav button[data-nav-page]:focus-visible .ux-nav-drag-handle {
+  opacity: 0.6;
+}
+
+#appSidebar .ux-nav-drag-handle:hover {
+  opacity: 1 !important;
+  color: var(--teal);
+  background: color-mix(in srgb, var(--teal) 14%, transparent);
+}
+
+#appSidebar .ux-sortable-nav-item.is-dragging {
+  opacity: 0.42 !important;
+  outline: 1px dashed color-mix(in srgb, var(--teal) 70%, transparent) !important;
+  outline-offset: -1px;
+}
+
+#appSidebar .ux-sortable-nav-item.drop-before::before,
+#appSidebar .ux-sortable-nav-item.drop-after::after {
+  content: "";
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  height: 2px;
+  background: var(--teal);
+  border-radius: 2px;
+  box-shadow: 0 0 8px color-mix(in srgb, var(--teal) 60%, transparent);
+  pointer-events: none;
+  z-index: 10;
+}
+
+#appSidebar .ux-sortable-nav-item.drop-before::before {
+  top: -2px;
+}
+
+#appSidebar .ux-sortable-nav-item.drop-after::after {
+  bottom: -2px;
+}
+
+body.is-ux-nav-dragging {
+  cursor: grabbing !important;
+  user-select: none !important;
+}
+
+.ux-nav-drag-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 900;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--teal);
+  background: color-mix(in srgb, var(--surface) 95%, var(--bg));
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: var(--shadow-modal);
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #appSidebar.app-sidebar,
+  #appSidebar .ux-nav-indicator,
+  #appSidebar .ux-acc-children,
+  #appSidebar .ux-acc-caret,
+  #appSidebar .nav-label,
+  .ux-sidebar-flyout {
+    transition-duration: 0ms !important;
+  }
+}
+
 
 
 

@@ -733,8 +733,8 @@
     if (!sidebar || !appBody || sidebar.dataset.uxSplitterBound === "true") return;
     sidebar.dataset.uxSplitterBound = "true";
 
-    const DEFAULT_WIDTH = 184;
-    const MIN_WIDTH = 136;
+    const DEFAULT_WIDTH = 196;
+    const MIN_WIDTH = 156;
     const MAX_WIDTH = 320;
     const HIDE_THRESHOLD = 46;
     const COMPACT_THRESHOLD = 104;
@@ -1010,6 +1010,554 @@
       splitter.addEventListener("pointerup", onUp);
       splitter.addEventListener("pointercancel", onUp);
     });
+
+    initModernSidebarInteractions(sidebar);
+  }
+
+  /**
+   * 侧边栏 6 项高质感交互引擎（遵循 web-ui-design/sidebar-interactions.md）：
+   * ① 滑动指示器  ② 零跳动折叠图标轨  ③ 手风琴分组菜单
+   * ④ 折叠态浮出式菜单  ⑤ 外缘拖拽调宽联动  ⑥ 拖拽排序 + Alt+↑/↓ 键盘微调
+   */
+  function initModernSidebarInteractions(sidebar) {
+    if (!sidebar || sidebar.dataset.uxModernSidebarBound === "true") return;
+    const navEl = sidebar.querySelector(".page-nav");
+    if (!navEl) return;
+    sidebar.dataset.uxModernSidebarBound = "true";
+
+    const roleKey = document.getElementById("traineeRunToggle") ? "trainee" : "simulator";
+    const ACCORDION_STORAGE_KEY = `polarSidebarAccordion:${roleKey}`;
+    const ORDER_STORAGE_KEY = `polarSidebarNavOrder:${roleKey}`;
+
+    const GROUP_DEFS = [
+      { id: "monitor", zh: "监控概览", pages: ["screen", "overview", "diagram"] },
+      { id: "control", zh: "运行控制", pages: ["measurements", "runtime", "commands", "renewable", "curves"] },
+      { id: "system", zh: "模型系统", pages: ["model", "parameters", "logs", "history", "scada104"] },
+    ];
+
+    const rawButtons = Array.from(navEl.querySelectorAll("button[data-nav-page]"));
+    if (!rawButtons.length) return;
+
+    // 1. 读取已持久化的分组展开状态与自定义排序
+    let savedAccState = {};
+    try {
+      const parsed = JSON.parse(localStorage.getItem(ACCORDION_STORAGE_KEY) || "{}");
+      if (parsed && typeof parsed === "object") savedAccState = parsed;
+    } catch (_e) {}
+
+    let savedOrder = null;
+    try {
+      const parsed = JSON.parse(localStorage.getItem(ORDER_STORAGE_KEY) || "null");
+      if (parsed && typeof parsed === "object") savedOrder = parsed;
+    } catch (_e) {}
+
+    // 2. 为导航按钮补充极简 6 点拖拽句柄（不干扰点击切页）
+    const ensureDragHandle = (btn) => {
+      if (btn.querySelector(".ux-nav-drag-handle")) return;
+      const handle = document.createElement("span");
+      handle.className = "ux-nav-drag-handle";
+      handle.setAttribute("aria-hidden", "true");
+      handle.title = tr("拖拽排序（Alt+↑/↓）");
+      handle.innerHTML = '<svg viewBox="0 0 12 16" width="10" height="14" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="3.5" r="1.15"/><circle cx="8.5" cy="3.5" r="1.15"/><circle cx="3.5" cy="8" r="1.15"/><circle cx="8.5" cy="8" r="1.15"/><circle cx="3.5" cy="12.5" r="1.15"/><circle cx="8.5" cy="12.5" r="1.15"/></svg>';
+      btn.appendChild(handle);
+    };
+    rawButtons.forEach((btn) => {
+      btn.classList.add("ux-sortable-nav-item");
+      ensureDragHandle(btn);
+    });
+
+    // 3. 构建手风琴分组 DOM（无损移动原有 button 节点，保留所有已绑定事件）
+    const buttonByPage = new Map();
+    rawButtons.forEach((btn) => {
+      const page = btn.dataset.navPage || "";
+      if (page) buttonByPage.set(page, btn);
+    });
+
+    const assignedPages = new Set();
+    const groupNodes = new Map();
+
+    // ① 滑动指示器元素（纯 GPU translate3d + height 合成）
+    const indicatorEl = document.createElement("div");
+    indicatorEl.className = "ux-nav-indicator";
+    indicatorEl.setAttribute("aria-hidden", "true");
+    navEl.prepend(indicatorEl);
+
+    const persistAccordionState = () => {
+      const payload = {};
+      groupNodes.forEach(({ groupEl }, gid) => {
+        payload[gid] = groupEl.classList.contains("is-open");
+      });
+      try {
+        localStorage.setItem(ACCORDION_STORAGE_KEY, JSON.stringify(payload));
+      } catch (_e) {}
+    };
+
+    const persistNavOrder = () => {
+      const payload = {};
+      groupNodes.forEach(({ innerEl }, gid) => {
+        payload[gid] = Array.from(innerEl.querySelectorAll("button[data-nav-page]"))
+          .map((b) => b.dataset.navPage || "")
+          .filter(Boolean);
+      });
+      try {
+        localStorage.setItem(ORDER_STORAGE_KEY, JSON.stringify(payload));
+      } catch (_e) {}
+    };
+
+    const setGroupOpen = (gid, open, persist = true) => {
+      const entry = groupNodes.get(gid);
+      if (!entry) return;
+      entry.groupEl.classList.toggle("is-open", Boolean(open));
+      entry.headerBtn.setAttribute("aria-expanded", open ? "true" : "false");
+      entry.headerBtn.title = tr(open ? "收起分组" : "展开分组");
+      if (persist) persistAccordionState();
+      requestAnimationFrame(() => syncIndicator(false));
+    };
+
+    GROUP_DEFS.forEach((def, groupIndex) => {
+      const orderedBtns = [];
+      const customPages = Array.isArray(savedOrder?.[def.id]) ? savedOrder[def.id] : null;
+      if (customPages) {
+        customPages.forEach((p) => {
+          const btn = buttonByPage.get(p);
+          if (btn && !assignedPages.has(p)) {
+            assignedPages.add(p);
+            orderedBtns.push(btn);
+          }
+        });
+      }
+      def.pages.forEach((p) => {
+        const btn = buttonByPage.get(p);
+        if (btn && !assignedPages.has(p)) {
+          assignedPages.add(p);
+          orderedBtns.push(btn);
+        }
+      });
+      // 最后一组兜底收编任何新增未分类页面
+      if (groupIndex === GROUP_DEFS.length - 1) {
+        rawButtons.forEach((btn) => {
+          const p = btn.dataset.navPage || "";
+          if (p && !assignedPages.has(p)) {
+            assignedPages.add(p);
+            orderedBtns.push(btn);
+          }
+        });
+      }
+      if (!orderedBtns.length) return;
+
+      const hasActive = orderedBtns.some((b) => b.classList.contains("is-active"));
+      const initialOpen = hasActive || savedAccState[def.id] !== false;
+
+      const groupEl = document.createElement("div");
+      groupEl.className = `ux-acc-group${initialOpen ? " is-open" : ""}`;
+      groupEl.dataset.accGroup = def.id;
+
+      const headerBtn = document.createElement("button");
+      headerBtn.type = "button";
+      headerBtn.className = "ux-acc-header";
+      headerBtn.setAttribute("aria-expanded", initialOpen ? "true" : "false");
+      headerBtn.title = tr(initialOpen ? "收起分组" : "展开分组");
+      headerBtn.innerHTML = `<svg class="ux-acc-caret" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2.5L7.5 6 4 9.5"/></svg><span class="ux-acc-title" data-ux-zh="${def.zh}">${tr(def.zh)}</span>`;
+
+      const childrenEl = document.createElement("div");
+      childrenEl.className = "ux-acc-children";
+      const innerEl = document.createElement("div");
+      innerEl.className = "ux-acc-inner";
+
+      orderedBtns.forEach((btn) => innerEl.appendChild(btn));
+      childrenEl.appendChild(innerEl);
+      groupEl.append(headerBtn, childrenEl);
+      navEl.appendChild(groupEl);
+
+      headerBtn.addEventListener("click", () => {
+        const nextOpen = !groupEl.classList.contains("is-open");
+        setGroupOpen(def.id, nextOpen, true);
+      });
+
+      childrenEl.addEventListener("transitionend", (event) => {
+        if (event.propertyName === "grid-template-rows") {
+          syncIndicator(false);
+        }
+      });
+
+      groupNodes.set(def.id, { def, groupEl, headerBtn, childrenEl, innerEl });
+    });
+
+    // 4. ① 滑动指示器定位与自校准
+    let indicatorReady = false;
+    function syncIndicator(instant = false) {
+      const activeEl = navEl.querySelector("button[data-nav-page].is-active");
+      if (!activeEl) {
+        indicatorEl.classList.remove("is-ready");
+        indicatorEl.style.opacity = "0";
+        return;
+      }
+      const parentGroup = activeEl.closest(".ux-acc-group");
+      const isCollapsedRail = document.documentElement.dataset.sidebarCollapsed === "true"
+        && document.documentElement.dataset.sidebarMode !== "overlay";
+      if (parentGroup && !parentGroup.classList.contains("is-open") && !isCollapsedRail) {
+        indicatorEl.style.opacity = "0";
+        return;
+      }
+      const navRect = navEl.getBoundingClientRect();
+      const itemRect = activeEl.getBoundingClientRect();
+      if (itemRect.height <= 0 || navRect.height <= 0) {
+        indicatorEl.style.opacity = "0";
+        return;
+      }
+      const y = itemRect.top - navRect.top + navEl.scrollTop;
+      const shouldSkipTransition = instant || !indicatorReady;
+      if (shouldSkipTransition) indicatorEl.style.transition = "none";
+      indicatorEl.style.transform = `translate3d(0, ${Math.round(y)}px, 0)`;
+      indicatorEl.style.height = `${Math.round(itemRect.height)}px`;
+      indicatorEl.style.opacity = "";
+      indicatorEl.classList.add("is-ready");
+      if (shouldSkipTransition) {
+        indicatorEl.getBoundingClientRect();
+        indicatorEl.style.transition = "";
+        indicatorReady = true;
+      }
+    }
+
+    // 监听激活态切换：若目标项位于已折叠分组则自动展开并滑动追随
+    let activeSyncRaf = 0;
+    const scheduleIndicatorSync = (instant = false) => {
+      if (activeSyncRaf) cancelAnimationFrame(activeSyncRaf);
+      activeSyncRaf = requestAnimationFrame(() => {
+        activeSyncRaf = 0;
+        const activeEl = navEl.querySelector("button[data-nav-page].is-active");
+        const parentGroup = activeEl?.closest(".ux-acc-group");
+        if (parentGroup && !parentGroup.classList.contains("is-open")) {
+          const gid = parentGroup.dataset.accGroup;
+          if (gid) setGroupOpen(gid, true, true);
+        }
+        syncIndicator(instant);
+      });
+    };
+
+    if (typeof MutationObserver === "function") {
+      const navClassObserver = new MutationObserver(() => scheduleIndicatorSync(false));
+      navEl.querySelectorAll("button[data-nav-page]").forEach((btn) => {
+        navClassObserver.observe(btn, { attributes: true, attributeFilter: ["class"] });
+      });
+    }
+    if (typeof ResizeObserver === "function") {
+      const navResizeObserver = new ResizeObserver(() => syncIndicator(true));
+      navResizeObserver.observe(navEl);
+    }
+    navEl.addEventListener("scroll", () => syncIndicator(true), { passive: true });
+    window.addEventListener("resize", () => syncIndicator(true));
+    sidebar.addEventListener("transitionend", (event) => {
+      if (event.propertyName === "width" || event.propertyName === "flex-basis") {
+        syncIndicator(true);
+      }
+    });
+
+    // 5. ② 折叠态原生 title 暂存（防与浮出菜单重叠）+ ④ 浮出式分组菜单（Body Portal）
+    const isCollapsedRailMode = () => (
+      document.documentElement.dataset.sidebarCollapsed === "true"
+      && document.documentElement.dataset.sidebarMode !== "overlay"
+      && document.documentElement.dataset.sidebarHidden !== "true"
+    );
+
+    const syncCollapsedNativeTitles = () => {
+      const collapsed = isCollapsedRailMode();
+      navEl.querySelectorAll("button[data-nav-page]").forEach((btn) => {
+        if (collapsed) {
+          if (btn.hasAttribute("title") && !btn.dataset.uxOrigTitle) {
+            btn.dataset.uxOrigTitle = btn.getAttribute("title") || "";
+          }
+          btn.removeAttribute("title");
+        } else if (btn.dataset.uxOrigTitle) {
+          btn.setAttribute("title", btn.dataset.uxOrigTitle);
+          delete btn.dataset.uxOrigTitle;
+        }
+      });
+    };
+
+    let flyoutEl = document.getElementById("uxSidebarFlyout");
+    if (!flyoutEl) {
+      flyoutEl = document.createElement("div");
+      flyoutEl.id = "uxSidebarFlyout";
+      flyoutEl.className = "ux-sidebar-flyout";
+      flyoutEl.setAttribute("role", "menu");
+      flyoutEl.hidden = true;
+      document.body.appendChild(flyoutEl);
+    }
+
+    let flyoutCloseTimer = null;
+    let flyoutTriggerBtn = null;
+
+    const closeFlyout = () => {
+      clearTimeout(flyoutCloseTimer);
+      flyoutTriggerBtn = null;
+      if (flyoutEl) {
+        flyoutEl.classList.remove("is-open");
+        flyoutEl.hidden = true;
+      }
+    };
+
+    const scheduleCloseFlyout = () => {
+      clearTimeout(flyoutCloseTimer);
+      flyoutCloseTimer = setTimeout(closeFlyout, 150);
+    };
+
+    const openFlyoutForButton = (triggerBtn) => {
+      if (!isCollapsedRailMode() || !triggerBtn) {
+        closeFlyout();
+        return;
+      }
+      clearTimeout(flyoutCloseTimer);
+      flyoutTriggerBtn = triggerBtn;
+
+      const groupEl = triggerBtn.closest(".ux-acc-group");
+      const gid = groupEl?.dataset.accGroup || "";
+      const groupEntry = groupNodes.get(gid);
+      const groupBtns = groupEl
+        ? Array.from(groupEl.querySelectorAll("button[data-nav-page]"))
+        : [triggerBtn];
+
+      flyoutEl.replaceChildren();
+      if (groupEntry) {
+        const titleEl = document.createElement("div");
+        titleEl.className = "ux-flyout-head";
+        titleEl.textContent = tr(groupEntry.def.zh);
+        flyoutEl.appendChild(titleEl);
+      }
+
+      const listEl = document.createElement("div");
+      listEl.className = "ux-flyout-list";
+      groupBtns.forEach((origBtn) => {
+        const itemBtn = document.createElement("button");
+        itemBtn.type = "button";
+        itemBtn.className = "ux-flyout-item";
+        itemBtn.setAttribute("role", "menuitem");
+        if (origBtn.classList.contains("is-active")) itemBtn.classList.add("is-active");
+        if (origBtn === triggerBtn) itemBtn.classList.add("is-hovered-origin");
+
+        const iconSvg = origBtn.querySelector("svg.nav-icon");
+        if (iconSvg) {
+          const iconClone = iconSvg.cloneNode(true);
+          iconClone.classList.add("ux-flyout-icon");
+          itemBtn.appendChild(iconClone);
+        }
+        const labelSpan = document.createElement("span");
+        labelSpan.className = "ux-flyout-label";
+        labelSpan.textContent = origBtn.querySelector(".nav-label")?.textContent?.trim()
+          || origBtn.dataset.uxOrigTitle
+          || origBtn.title
+          || origBtn.dataset.navPage
+          || "";
+        itemBtn.appendChild(labelSpan);
+
+        itemBtn.addEventListener("click", () => {
+          closeFlyout();
+          origBtn.click();
+        });
+        listEl.appendChild(itemBtn);
+      });
+      flyoutEl.appendChild(listEl);
+
+      // 定位贴合侧栏右缘（留 6px 呼吸间隙，并做视口上下边界防溢出）
+      flyoutEl.hidden = false;
+      const r = triggerBtn.getBoundingClientRect();
+      const sidebarRect = sidebar.getBoundingClientRect();
+      const fh = flyoutEl.offsetHeight || 120;
+      const fw = flyoutEl.offsetWidth || 180;
+      const anchorRight = sidebarRect.right > 0 ? Math.min(r.right, sidebarRect.right) : r.right;
+      const top = Math.min(window.innerHeight - fh - 8, Math.max(8, r.top - 6));
+      const left = Math.min(window.innerWidth - fw - 8, anchorRight + 6);
+      flyoutEl.style.top = `${Math.round(top)}px`;
+      flyoutEl.style.left = `${Math.round(left)}px`;
+      requestAnimationFrame(() => flyoutEl.classList.add("is-open"));
+    };
+
+    flyoutEl.addEventListener("mouseenter", () => clearTimeout(flyoutCloseTimer));
+    flyoutEl.addEventListener("mouseleave", scheduleCloseFlyout);
+
+    navEl.addEventListener("mouseover", (event) => {
+      if (!isCollapsedRailMode()) return;
+      const btn = event.target instanceof Element ? event.target.closest("button[data-nav-page]") : null;
+      if (btn && btn !== flyoutTriggerBtn) {
+        openFlyoutForButton(btn);
+      } else if (btn) {
+        clearTimeout(flyoutCloseTimer);
+      }
+    });
+    navEl.addEventListener("mouseleave", () => {
+      if (isCollapsedRailMode()) scheduleCloseFlyout();
+    });
+    navEl.addEventListener("focusin", (event) => {
+      if (!isCollapsedRailMode()) return;
+      const btn = event.target instanceof Element ? event.target.closest("button[data-nav-page]") : null;
+      if (btn) openFlyoutForButton(btn);
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && flyoutEl && !flyoutEl.hidden) {
+        closeFlyout();
+      }
+    });
+
+    // 监听侧栏折叠/模式/语言同步，刷新图标轨提示与分组文案
+    if (typeof MutationObserver === "function") {
+      const rootSidebarObserver = new MutationObserver(() => {
+        syncCollapsedNativeTitles();
+        if (!isCollapsedRailMode()) closeFlyout();
+        scheduleIndicatorSync(true);
+      });
+      rootSidebarObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["data-sidebar-collapsed", "data-sidebar-mode", "data-sidebar-hidden", "lang"],
+      });
+    }
+
+    const syncSidebarGroupLabels = () => {
+      groupNodes.forEach(({ def, headerBtn, groupEl }) => {
+        const titleNode = headerBtn.querySelector(".ux-acc-title");
+        if (titleNode) titleNode.textContent = tr(def.zh);
+        headerBtn.title = tr(groupEl.classList.contains("is-open") ? "收起分组" : "展开分组");
+      });
+      navEl.querySelectorAll(".ux-nav-drag-handle").forEach((handle) => {
+        handle.title = tr("拖拽排序（Alt+↑/↓）");
+      });
+    };
+    window.addEventListener("polar-lang-change", syncSidebarGroupLabels);
+
+    // 6. ⑥ 拖拽排序（Pointer Events + 插入指示线 + Alt+↑/↓ 键盘微调 + 持久化）
+    let dragState = null;
+
+    const clearDropIndicators = () => {
+      navEl.querySelectorAll(".ux-sortable-nav-item.drop-before, .ux-sortable-nav-item.drop-after").forEach((el) => {
+        el.classList.remove("drop-before", "drop-after");
+      });
+    };
+
+    const cleanupDrag = () => {
+      if (!dragState) return;
+      dragState.sourceBtn.classList.remove("is-dragging");
+      if (dragState.ghostEl) dragState.ghostEl.remove();
+      clearDropIndicators();
+      document.body?.classList?.remove("is-ux-nav-dragging");
+      window.removeEventListener("pointermove", onDragMove);
+      window.removeEventListener("pointerup", onDragEnd);
+      window.removeEventListener("pointercancel", onDragEnd);
+      dragState = null;
+    };
+
+    const onDragMove = (event) => {
+      if (!dragState) return;
+      const dx = event.clientX - dragState.startX;
+      const dy = event.clientY - dragState.startY;
+      if (!dragState.active) {
+        if (Math.hypot(dx, dy) < 5) return;
+        dragState.active = true;
+        dragState.sourceBtn.classList.add("is-dragging");
+        document.body?.classList?.add("is-ux-nav-dragging");
+
+        const ghost = document.createElement("div");
+        ghost.className = "ux-nav-drag-ghost";
+        ghost.textContent = dragState.sourceBtn.querySelector(".nav-label")?.textContent?.trim() || "";
+        document.body.appendChild(ghost);
+        dragState.ghostEl = ghost;
+      }
+      if (dragState.ghostEl) {
+        dragState.ghostEl.style.transform = `translate3d(${Math.round(event.clientX + 12)}px, ${Math.round(event.clientY - 14)}px, 0)`;
+      }
+
+      clearDropIndicators();
+      dragState.targetBtn = null;
+      dragState.insertAfter = false;
+
+      const hit = document.elementFromPoint(event.clientX, event.clientY);
+      const targetBtn = hit instanceof Element ? hit.closest("#appSidebar .page-nav button[data-nav-page]") : null;
+      if (!targetBtn || targetBtn === dragState.sourceBtn) return;
+
+      const rect = targetBtn.getBoundingClientRect();
+      const after = event.clientY > rect.top + rect.height / 2;
+      targetBtn.classList.add(after ? "drop-after" : "drop-before");
+      dragState.targetBtn = targetBtn;
+      dragState.insertAfter = after;
+    };
+
+    const onDragEnd = () => {
+      if (!dragState) return;
+      const { active, sourceBtn, targetBtn, insertAfter } = dragState;
+      cleanupDrag();
+      if (!active) return;
+
+      // 防止刚松手触发一次意外 click
+      sourceBtn.dataset.uxSuppressClickUntil = String(Date.now() + 180);
+
+      if (targetBtn && targetBtn.parentElement && targetBtn !== sourceBtn) {
+        if (insertAfter) {
+          targetBtn.parentElement.insertBefore(sourceBtn, targetBtn.nextSibling);
+        } else {
+          targetBtn.parentElement.insertBefore(sourceBtn, targetBtn);
+        }
+        persistNavOrder();
+        syncIndicator(false);
+      }
+    };
+
+    navEl.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0 || isCollapsedRailMode()) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target) return;
+      const handle = target.closest(".ux-nav-drag-handle");
+      if (!handle) return;
+      const sourceBtn = handle.closest("button[data-nav-page]");
+      if (!sourceBtn) return;
+      event.preventDefault();
+      dragState = {
+        sourceBtn,
+        startX: event.clientX,
+        startY: event.clientY,
+        active: false,
+        ghostEl: null,
+        targetBtn: null,
+        insertAfter: false,
+      };
+      window.addEventListener("pointermove", onDragMove);
+      window.addEventListener("pointerup", onDragEnd);
+      window.addEventListener("pointercancel", onDragEnd);
+    });
+
+    navEl.addEventListener("click", (event) => {
+      const btn = event.target instanceof Element ? event.target.closest("button[data-nav-page]") : null;
+      if (!btn) return;
+      const until = Number(btn.dataset.uxSuppressClickUntil || 0);
+      if (until && Date.now() < until) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        delete btn.dataset.uxSuppressClickUntil;
+      }
+    }, true);
+
+    // Alt + ↑ / ↓ 键盘排序微调（可访问性）
+    navEl.addEventListener("keydown", (event) => {
+      if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+      const btn = event.target instanceof Element ? event.target.closest("button[data-nav-page]") : null;
+      if (!btn || !btn.parentElement) return;
+      const siblings = Array.from(btn.parentElement.querySelectorAll(":scope > button[data-nav-page]"));
+      const idx = siblings.indexOf(btn);
+      if (idx < 0) return;
+      const nextIdx = event.key === "ArrowUp" ? idx - 1 : idx + 1;
+      if (nextIdx < 0 || nextIdx >= siblings.length) return;
+      event.preventDefault();
+      if (event.key === "ArrowUp") {
+        btn.parentElement.insertBefore(btn, siblings[nextIdx]);
+      } else {
+        btn.parentElement.insertBefore(btn, siblings[nextIdx].nextSibling);
+      }
+      btn.focus();
+      persistNavOrder();
+      syncIndicator(false);
+    });
+
+    // 首次无过渡精确定位与状态同步
+    syncCollapsedNativeTitles();
+    syncSidebarGroupLabels();
+    requestAnimationFrame(() => syncIndicator(true));
   }
 
   /**
