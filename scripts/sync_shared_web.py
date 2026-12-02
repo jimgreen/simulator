@@ -68,6 +68,20 @@ SHARED_ASSET_MAP: tuple[tuple[Path, tuple[Path, ...]], ...] = (
             REPO_ROOT / "trainee" / "simu" / "web" / "trainee" / "assets" / "qinling-station-holo.png",
         ),
     ),
+    (
+        COMMON_DIR / "docs" / "software-manual.html",
+        (
+            REPO_ROOT / "simulator" / "simu" / "web" / "simulator" / "docs" / "software-manual.html",
+            REPO_ROOT / "trainee" / "simu" / "web" / "trainee" / "docs" / "software-manual.html",
+        ),
+    ),
+    (
+        COMMON_DIR / "docs" / "software-manual.pdf",
+        (
+            REPO_ROOT / "simulator" / "simu" / "web" / "simulator" / "docs" / "software-manual.pdf",
+            REPO_ROOT / "trainee" / "simu" / "web" / "trainee" / "docs" / "software-manual.pdf",
+        ),
+    ),
 )
 
 

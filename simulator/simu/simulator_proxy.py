@@ -225,6 +225,26 @@ def make_simulator_proxy_server(
                     if not raw_rtu.isdigit():
                         raise ValueError("请指定有效的 rtu_id")
                     self._send_json(host.export_channel_efile(int(raw_rtu)))
+                elif path in {"/manual", "/manual/", "/manual/download/html", "/manual/download/pdf"}:
+                    is_pdf = path == "/manual/download/pdf"
+                    is_download = path in {"/manual/download/html", "/manual/download/pdf"}
+                    rel_doc = "/docs/software-manual.pdf" if is_pdf else "/docs/software-manual.html"
+                    dl_name = (
+                        "极地微电网仿真与智能调控系统-软件说明书.pdf"
+                        if is_pdf
+                        else "极地微电网仿真与智能调控系统-软件说明书.html"
+                    )
+                    served = static_cache.serve(
+                        self,
+                        root,
+                        rel_doc,
+                        cors_fn=lambda cc: self._cors(cache_control=cc),
+                        cache_control="no-cache",
+                        download=True if is_download else None,
+                        download_filename=dl_name,
+                    )
+                    if not served:
+                        self._send_json({"error": f"Manual document not found: {rel_doc}"}, status=404)
                 elif path in {"/simulator104", "/simulator104/"}:
                     served = static_cache.serve(
                         self,

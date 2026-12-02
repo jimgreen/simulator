@@ -436,6 +436,27 @@ class PolarMicrogridHandler(BaseHTTPRequestHandler):
             if self.path.startswith("/api/"):
                 self._handle_api_get()
                 return
+            if path in {"/manual", "/manual/", "/manual/download/html", "/manual/download/pdf"}:
+                is_pdf = path == "/manual/download/pdf"
+                is_download = path in {"/manual/download/html", "/manual/download/pdf"}
+                rel_doc = "/docs/software-manual.pdf" if is_pdf else "/docs/software-manual.html"
+                dl_name = (
+                    "极地微电网仿真与智能调控系统-软件说明书.pdf"
+                    if is_pdf
+                    else "极地微电网仿真与智能调控系统-软件说明书.html"
+                )
+                served = self._ctx.static_cache.serve(
+                    self,
+                    self._ctx.static_root,
+                    rel_doc,
+                    cors_fn=lambda cc: self._cors(cache_control=cc),
+                    cache_control="no-cache",
+                    download=True if is_download else None,
+                    download_filename=dl_name,
+                )
+                if not served:
+                    raise JsonApiError(404, f"Manual document not found: {rel_doc}")
+                return
             if self._ctx.direct_simulator_ui and self._ctx.role == "simulator" and path in {"", "/", "/index.html"}:
                 ui_mode = (parse_qs(urlparse(self.path).query).get("ui") or [""])[0]
                 if ui_mode != "direct":

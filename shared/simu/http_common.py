@@ -12,7 +12,7 @@ from collections import OrderedDict
 from ipaddress import ip_address
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, quote, urlparse
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 CLIENT_DISCONNECT_ERRORS = (
@@ -279,7 +279,7 @@ def apply_cors_headers(
             handler.send_header("Vary", "Origin")
     handler.send_header("Access-Control-Allow-Methods", methods)
     handler.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, If-None-Match")
-    handler.send_header("Access-Control-Expose-Headers", "ETag")
+    handler.send_header("Access-Control-Expose-Headers", "ETag, Content-Disposition")
     handler.send_header("Cache-Control", cache_control)
 
 
@@ -450,6 +450,10 @@ class StaticAssetCache:
             content_type = "application/javascript; charset=utf-8"
         elif suffix == ".css" and content_type in {"text/plain", "application/octet-stream"}:
             content_type = "text/css; charset=utf-8"
+        elif suffix in {".html", ".htm"}:
+            content_type = "text/html; charset=utf-8"
+        elif suffix == ".pdf":
+            content_type = "application/pdf"
         compressible = (
             content_type.startswith("text/")
             or content_type.split(";", 1)[0].strip() in self._COMPRESSIBLE_TYPES
@@ -492,22 +496,32 @@ class StaticAssetCache:
         *,
         cors_fn: Optional[Callable[[str], None]] = None,
         cache_control: str = "no-cache",
+        download: Optional[bool] = None,
+        download_filename: Optional[str] = None,
     ) -> bool:
-        """发送静态文件响应；文件缺失返回 False，已发送或断连返回 True。"""
+        """发送静态文件响应；支持 ?download=1 或显式附件下载头；文件缺失返回 False。"""
         target = resolve_static_target(root, request_path)
         if target is None:
             return False
         asset = self.load(target)
-        effective_cache_control = self._resolve_cache_control(
-            request_path,
-            str(asset.get("suffix") or target.suffix.lower()),
-            cache_control,
+        parsed_url = urlparse(str(request_path or ""))
+        query_map = parse_qs(parsed_url.query)
+        query_download = str((query_map.get("download") or [""])[0]).strip().lower() in {"1", "true", "yes"}
+        should_download = query_download if download is None else bool(download)
+        effective_cache_control = (
+            "no-cache"
+            if should_download
+            else self._resolve_cache_control(
+                request_path,
+                str(asset.get("suffix") or target.suffix.lower()),
+                cache_control,
+            )
         )
         etag = str(asset["etag"])
         accepted = str(handler.headers.get("Accept-Encoding", "")).lower()
-        use_gzip = bool(asset["gzip_data"] and "gzip" in accepted)
+        use_gzip = bool((not should_download) and asset["gzip_data"] and "gzip" in accepted)
         data = asset["gzip_data"] if use_gzip else asset["data"]
-        if etag_matches(handler.headers.get("If-None-Match"), etag):
+        if (not should_download) and etag_matches(handler.headers.get("If-None-Match"), etag):
             try:
                 handler.send_response(304)
                 if cors_fn is not None:
@@ -524,6 +538,21 @@ class StaticAssetCache:
             if cors_fn is not None:
                 cors_fn(effective_cache_control)
             handler.send_header("Content-Type", str(asset["content_type"]))
+            if should_download:
+                raw_name = str(download_filename or target.name).strip() or target.name
+                stem_ascii = "".join(
+                    ch if ch.isascii() and (ch.isalnum() or ch in {"-", "_"}) else ""
+                    for ch in Path(raw_name).stem
+                ).strip("-_")
+                ascii_fallback = (
+                    f"{stem_ascii}{target.suffix.lower()}"
+                    if stem_ascii
+                    else f"polar-microgrid-manual{target.suffix.lower()}"
+                )
+                handler.send_header(
+                    "Content-Disposition",
+                    f'attachment; filename="{ascii_fallback}"; filename*=UTF-8\'\'{quote(raw_name)}',
+                )
             handler.send_header("ETag", etag)
             handler.send_header("Vary", "Accept-Encoding")
             if use_gzip:

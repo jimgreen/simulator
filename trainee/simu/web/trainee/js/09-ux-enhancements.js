@@ -332,6 +332,41 @@
       keywords: "shortcut hotkey help 快捷键 帮助",
       run: () => openShortcutsHelpDialog(),
     });
+    items.push({
+      group: tr("帮助"),
+      label: tr("在线阅读说明书"),
+      hint: "/manual",
+      keywords: "manual docs help guide 软件说明书 使用手册 文档 帮助",
+      run: () => window.open("/manual", "_blank", "noopener"),
+    });
+    items.push({
+      group: tr("帮助"),
+      label: tr("下载 HTML 版"),
+      hint: "HTML",
+      keywords: "manual download html 软件说明书 下载 网页",
+      run: () => {
+        const a = document.createElement("a");
+        a.href = "/manual/download/html";
+        a.download = "";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      },
+    });
+    items.push({
+      group: tr("帮助"),
+      label: tr("下载 PDF 版"),
+      hint: "PDF",
+      keywords: "manual download pdf 软件说明书 下载 文档",
+      run: () => {
+        const a = document.createElement("a");
+        a.href = "/manual/download/pdf";
+        a.download = "";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      },
+    });
     // 3. 当前模型设备（直达接线图定位）
     const devices = getCurrentSnapshotDevices();
     const seenDev = new Set();
@@ -3701,6 +3736,60 @@
     displayHub.append(displayTrigger, displayPop);
     bindHubHoverAndPin(displayHub, displayTrigger);
     hubsWrap.appendChild(displayHub);
+
+    // 4. 软件说明书胶囊（在线阅读 + HTML/PDF 一键下载，双端共享）
+    const manualHub = document.createElement("div");
+    manualHub.id = "uxManualHub";
+    manualHub.className = "ux-hub ux-manual-hub";
+    const manualTrigger = document.createElement("button");
+    manualTrigger.id = "uxManualTrigger";
+    manualTrigger.type = "button";
+    manualTrigger.className = "ux-hub-trigger ux-manual-trigger";
+    manualTrigger.setAttribute("aria-haspopup", "true");
+    manualTrigger.setAttribute("aria-expanded", "false");
+    manualTrigger.title = tr("软件说明书");
+    manualTrigger.innerHTML = `
+      <svg class="ux-manual-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/><path d="M8 7h8M8 11h6"/></svg>
+      <span class="ux-manual-text" data-ux-zh="说明书">${tr("说明书")}</span>
+      <svg class="ux-hub-caret" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+    `;
+    const manualPop = document.createElement("div");
+    manualPop.id = "uxManualPopover";
+    manualPop.className = "ux-hub-popover ux-hub-popover-right ux-manual-popover";
+    manualPop.innerHTML = `
+      <div class="ux-hub-head"><span data-ux-zh="软件说明书">${tr("软件说明书")}</span></div>
+      <div class="ux-manual-menu">
+        <a id="uxManualReadLink" class="ux-manual-link is-primary" href="/manual" target="_blank" rel="noopener">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+          <span class="ux-manual-link-body">
+            <strong data-ux-zh="在线阅读说明书">${tr("在线阅读说明书")}</strong>
+            <small>/manual</small>
+          </span>
+        </a>
+        <a id="uxManualDownloadHtmlLink" class="ux-manual-link" href="/manual/download/html" download>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span class="ux-manual-link-body">
+            <strong data-ux-zh="下载 HTML 版">${tr("下载 HTML 版")}</strong>
+            <small data-ux-zh="离线自包含网页文档">${tr("离线自包含网页文档")}</small>
+          </span>
+        </a>
+        <a id="uxManualDownloadPdfLink" class="ux-manual-link" href="/manual/download/pdf" download>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M12 18v-6M9 15l3 3 3-3"/></svg>
+          <span class="ux-manual-link-body">
+            <strong data-ux-zh="下载 PDF 版">${tr("下载 PDF 版")}</strong>
+            <small data-ux-zh="高清矢量排版打印版">${tr("高清矢量排版打印版")}</small>
+          </span>
+        </a>
+      </div>
+    `;
+    manualPop.querySelectorAll("a.ux-manual-link").forEach((link) => {
+      link.addEventListener("click", () => {
+        setTimeout(() => closeAllTopbarHubs(), 80);
+      });
+    });
+    manualHub.append(manualTrigger, manualPop);
+    bindHubHoverAndPin(manualHub, manualTrigger);
+    hubsWrap.appendChild(manualHub);
 
     const oldUtility = topbar.querySelector(".topbar-utility-group");
     if (oldUtility) oldUtility.classList.add("ux-hub-hidden-slot");
