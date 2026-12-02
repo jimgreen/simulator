@@ -305,8 +305,8 @@ function refreshSchedulerIntervalMs() {
     return Math.min(10000, baseMs * Math.pow(2, Math.min(3, failures)));
   }
   const page = typeof currentPageName === "function" ? currentPageName() : "";
-  // IEC104 联动页有自身独立轮询，主调度器降频至 5s 仅维持顶栏状态心跳
-  if (page === "scada104") return Math.max(baseMs, 5000);
+  // IEC104 与演练考核页有各自独立轮询，主调度器降频至 5s 仅维持顶栏状态心跳
+  if (page === "scada104" || page === "drills") return Math.max(baseMs, 5000);
   const clockState = String(state.snapshot?.clock?.state || "");
   if (clockState === "stopped" && (page === "model" || page === "curves" || page === "parameters" || page === "manual-changes")) {
     return Math.max(baseMs, 3000);

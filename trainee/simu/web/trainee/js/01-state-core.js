@@ -644,9 +644,13 @@ function refreshSchedulerIntervalMs() {
     ? backendDataRefreshIntervalMs()
     : frontendRefreshIntervalMs();
   const failures = Math.max(0, Number(state.refreshConsecutiveFailures) || 0);
-  if (failures <= 0) return baseMs;
-  const factor = Math.pow(2, Math.min(3, failures));
-  return Math.min(10000, Math.round(baseMs * factor));
+  if (failures > 0) {
+    const factor = Math.pow(2, Math.min(3, failures));
+    return Math.min(10000, Math.round(baseMs * factor));
+  }
+  const page = typeof currentPageName === "function" ? currentPageName() : "";
+  if (page === "drills" && !state.receiveMode) return Math.max(baseMs, 5000);
+  return baseMs;
 }
 
 function scheduleNextRefresh(delayMs = refreshSchedulerIntervalMs()) {
@@ -950,14 +954,15 @@ async function syncActiveReceiveStateBeforeRefresh(force = false) {
   const previousInitialized = state.modelInitialized;
   const previousInitializedAt = state.modelInitializedAt;
   try {
-    await syncActiveReceiveStateFromBackend(requestedModelId);
-    // 防止切换模型期间旧模型异步返回覆盖新模型上下文与缓存。
+    const payload = await api(`/api/trainee/receive-state?model_id=${encodeURIComponent(requestedModelId)}`, { modelScoped: false });
+    // 先校验模型切换 epoch 再合并状态，防止旧模型异步响应污染新模型上下文。
     if (
       state.activeModelId !== requestedModelId
       || Number(state.modelSwitchEpoch || 0) !== switchEpoch
     ) {
       return;
     }
+    mergeBackendReceiveState(requestedModelId, payload, contextKey(requestedModelId) === contextKey());
     if (
       state.modelInitialized !== previousInitialized
       || state.modelInitializedAt !== previousInitializedAt
@@ -981,7 +986,11 @@ async function syncActiveReceiveStateBeforeRefresh(force = false) {
   } catch (_error) {
     // Keep the visible page usable if the local trainee service cannot read the shared receive state.
   } finally {
-    state.receiveStateSyncActive = false;
+    if (state.activeModelId === requestedModelId && Number(state.modelSwitchEpoch || 0) === switchEpoch) {
+      state.receiveStateSyncActive = false;
+    } else {
+      state.receiveStateSyncActive = false;
+    }
   }
 }
 
@@ -1690,6 +1699,7 @@ const TRAINEE_PAGE_ROUTES = {
   "/measurements": "measurements",
   "/commands": "commands",
   "/renewable": "renewable",
+  "/drills": "drills",
   "/manual-changes": "manual-changes",
   "/parameters": "parameters",
   "/history": "history",
@@ -1789,10 +1799,17 @@ function showPage(page, updateHash = true) {
     requested = "model";
   }
   const target = state.pageSections?.[requested] ? requested : (state.pageSections?.screen ? "screen" : "overview");
+  const previousPage = state.activePage || currentPageName();
+  if (previousPage === "drills" && target !== "drills") {
+    window.TraineeDrillModule?.setActive?.(false);
+  }
   state.activePage = target;
   mountPageSection(target);
   if (target === "model") {
     syncModelSubtabDom();
+  }
+  if (target === "drills") {
+    window.TraineeDrillModule?.setActive?.(true);
   }
   document.querySelectorAll("[data-nav-page]").forEach((button) => {
     button.classList.toggle("is-active", button.dataset.navPage === target);
@@ -1803,10 +1820,23 @@ function showPage(page, updateHash = true) {
   } else if (location.hash) {
     history.replaceState(null, "", nextPath);
   }
-  requestAnimationFrame(() => {
+  if (state.pageSwitchRaf) {
+    cancelAnimationFrame(state.pageSwitchRaf);
+    state.pageSwitchRaf = null;
+  }
+  state.pageSwitchRaf = requestAnimationFrame(() => {
+    state.pageSwitchRaf = null;
+    if (state.activePage !== target) return;
     renderActiveTraineePage(state.snapshot || {}, true);
     if (target === "model" && state.activeModelSubtab === "manual-changes") loadManualDefinitionChanges();
     if (target === "renewable") refreshRenewableControlState({ preview: false });
+    if (
+      state.snapshot
+      && !hasStaticSnapshotPayload(state.snapshot, staticSnapshotKeysForPage(target))
+      && typeof refresh === "function"
+    ) {
+      refresh();
+    }
     window.refreshUxSplitters?.();
   });
 }
@@ -1998,9 +2028,9 @@ function applyWebRuntimeSettings() {
   state.runtimeLogPageSize = Math.max(5, Math.round(activeRuntimeSetting("runtime_log_page_size")));
   const logLimit = Math.max(50, Math.round(activeRuntimeSetting("runtime_log_cache_limit")));
   state.runtimeLogs = state.runtimeLogs.slice(0, logLimit);
-  state.measurementTraceHistory = compactTraceHistory(state.measurementTraceHistory, state.measurementTraceWindowMinutes);
-  state.commandTraceHistory = compactTraceHistory(state.commandTraceHistory, state.commandTraceWindowMinutes);
-  state.renewableTrendHistory = compactTraceHistory(state.renewableTrendHistory, state.renewableTrendWindowMinutes);
+  state.measurementTraceHistory = compactTraceHistory(state.measurementTraceHistory, TRACE_HISTORY_MAX_POINTS);
+  state.commandTraceHistory = compactTraceHistory(state.commandTraceHistory, TRACE_HISTORY_MAX_POINTS);
+  state.renewableTrendHistory = compactTraceHistory(state.renewableTrendHistory, TRACE_HISTORY_MAX_POINTS);
   restartRefreshScheduler();
 }
 
@@ -2053,6 +2083,7 @@ function updateWebRuntimeDraft(input) {
 
 async function saveWebRuntimeSettings(group = "web") {
   if (!RUNTIME_PARAMETER_GROUPS[group] || state.webRuntimeSavingGroup || !runtimeParameterGroupDirty(group)) return;
+  const requestedModelId = state.activeModelId;
   const pendingDraft = { ...state.webRuntimeDraft };
   state.webRuntimeSavingGroup = group;
   state.webRuntimeErrors = { ...state.webRuntimeErrors, [group]: "" };
@@ -2062,6 +2093,7 @@ async function saveWebRuntimeSettings(group = "web") {
       method: "POST",
       body: JSON.stringify({ settings: runtimeParameterGroupValues(pendingDraft, group) }),
     });
+    if (requestedModelId !== state.activeModelId) return;
     state.webRuntimeSettings = { ...WEB_RUNTIME_FALLBACKS, ...(payload.settings || {}) };
     state.webRuntimeDefaults = { ...WEB_RUNTIME_FALLBACKS, ...(payload.defaults || {}) };
     state.webRuntimeConstraints = payload.constraints || {};
@@ -2074,11 +2106,13 @@ async function saveWebRuntimeSettings(group = "web") {
       );
     });
     state.webRuntimeUpdatedAt = payload.updatedAt || "";
-    state.webRuntimeLoadedModelId = state.activeModelId;
+    state.webRuntimeLoadedModelId = requestedModelId;
     state.webRuntimeDirtyGroups = { ...state.webRuntimeDirtyGroups, [group]: false };
     applyWebRuntimeSettings();
   } catch (error) {
-    state.webRuntimeErrors = { ...state.webRuntimeErrors, [group]: apiErrorText(error) };
+    if (requestedModelId === state.activeModelId) {
+      state.webRuntimeErrors = { ...state.webRuntimeErrors, [group]: apiErrorText(error) };
+    }
   } finally {
     state.webRuntimeSavingGroup = "";
     renderWebRuntimeSettings();
@@ -2457,7 +2491,7 @@ function redrawActiveTraineeCharts() {
   const page = typeof currentPageName === "function" ? currentPageName() : "";
   if (page === "measurements" && typeof drawMeasurementTraceChart === "function") {
     drawMeasurementTraceChart();
-  } else if (page === "controls" && typeof drawCommandTraceChart === "function") {
+  } else if (page === "commands" && typeof drawCommandTraceChart === "function") {
     drawCommandTraceChart();
   } else if (page === "renewable" && typeof drawRenewableTrendChart === "function") {
     drawRenewableTrendChart();
@@ -2876,6 +2910,7 @@ const STATIC_SNAPSHOT_KEYS = [
 ];
 
 const STATIC_SNAPSHOT_KEYS_BY_PAGE = {
+  "screen": ["files", "source_files", "work_files", "definitions", "settings", "device_parameters"],
   "overview": ["files", "source_files", "work_files", "definitions", "settings", "device_parameters"],
   "model": ["files", "source_files", "work_files", "definitions", "settings", "device_parameters"],
   "diagram": ["files", "source_files", "work_files", "definitions", "diagram"],
@@ -2883,6 +2918,7 @@ const STATIC_SNAPSHOT_KEYS_BY_PAGE = {
   "measurements": ["files", "source_files", "work_files", "definitions"],
   "commands": ["files", "source_files", "work_files", "definitions", "settings", "device_parameters"],
   "renewable": ["files", "source_files", "work_files", "definitions", "settings", "device_parameters"],
+  "drills": [],
   "manual-changes": ["definitions", "device_parameters"],
   "parameters": [],
   "history": [],
@@ -3316,7 +3352,8 @@ function applyDeviceRuntimePayload(previous, incoming) {
     const stateRunSparse = completeFrame ? [] : validatedDeviceRuntimeSparseValues(frame, "state_run_stat", stateCount);
 
     const decodedDevices = baseDevices.map((row) => ({ ...row, set_values: { ...(row?.set_values || {}) } }));
-    orderedDeviceRuntimeRows(decodedDevices, "devices").forEach((row, index) => {
+    const orderedDevices = orderedDeviceRuntimeRows(decodedDevices, "devices");
+    orderedDevices.forEach((row, index) => {
       if (completeFrame) {
         row.run_stat = runStats[index];
         row.status = statuses[index];
@@ -3328,7 +3365,6 @@ function applyDeviceRuntimePayload(previous, incoming) {
         : {};
       if (completeFrame && socPresent[index]) row.soc_curr = socValues[index];
     });
-    const orderedDevices = orderedDeviceRuntimeRows(decodedDevices, "devices");
     runSparse.forEach(([index, value]) => { orderedDevices[index].run_stat = value; });
     statusSparse.forEach(([index, value]) => {
       orderedDevices[index].status = value;
@@ -3345,11 +3381,11 @@ function applyDeviceRuntimePayload(previous, incoming) {
         throw new Error("device state signature mismatch");
       }
       decodedStates = baseStates.map((row) => ({ ...row }));
-      orderedDeviceRuntimeRows(decodedStates, "device_states").forEach((row, index) => {
+      const orderedStates = orderedDeviceRuntimeRows(decodedStates, "device_states");
+      orderedStates.forEach((row, index) => {
         if (completeFrame) row.run_stat = stateRunStats[index];
         row.dead_island = Boolean(stateDeadIslands[index]);
       });
-      const orderedStates = orderedDeviceRuntimeRows(decodedStates, "device_states");
       stateRunSparse.forEach(([index, value]) => { orderedStates[index].run_stat = value; });
     }
 
@@ -3839,8 +3875,8 @@ async function refreshMeasurementDelta(renderNow = false) {
   } finally {
     if (state.measurementDeltaAbortController === controller) {
       state.measurementDeltaAbortController = null;
+      state.measurementDeltaRequestActive = false;
     }
-    state.measurementDeltaRequestActive = false;
   }
 }
 

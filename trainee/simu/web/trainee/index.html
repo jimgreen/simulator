@@ -60,9 +60,9 @@
         }
       } catch (_e) {}
     </script>
-    <link rel="stylesheet" href="/styles.css?v=20261202-manual" />
-    <link rel="stylesheet" href="/themes-common.css?v=20261202-manual" />
-    <link rel="stylesheet" href="/scada-cockpit.css?v=20261202-manual" />
+    <link rel="stylesheet" href="/styles.css?v=20261202-all2" />
+    <link rel="stylesheet" href="/themes-common.css?v=20261202-all2" />
+    <link rel="stylesheet" href="/scada-cockpit.css?v=20261202-all2" />
   </head>
   <body>
     <div class="app-shell" data-default-page="screen">
@@ -95,6 +95,10 @@
           </div>
         </div>
         <div class="topbar-utility-group">
+          <button id="topbarDrillBadge" class="topbar-drill-badge" type="button" hidden title="查看当前分组演练与考核得分">
+            <span class="drill-pulse-dot" aria-hidden="true"></span>
+            <span id="topbarDrillBadgeText">演练考核</span>
+          </button>
           <button id="topbarAlertBadge" class="topbar-alert-badge" type="button" hidden title="查看未恢复的潮流告警">
             <span class="alert-pulse-dot" aria-hidden="true"></span>
             <span id="topbarAlertBadgeText">潮流异常</span>
@@ -169,6 +173,10 @@
             <button data-nav-page="renewable" title="新能源控制">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M4.93 4.93l2.12 2.12M16.95 16.95l2.12 2.12M2 12h3M19 12h3M4.93 19.07l2.12-2.12M16.95 7.05l2.12-2.12"/></svg>
               <span class="nav-label">新能源控制</span>
+            </button>
+            <button data-nav-page="drills" title="演练考核">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4Z"/><path d="M7 6H4a2 2 0 0 0 0 4h3M17 6h3a2 2 0 0 1 0 4h-3"/></svg>
+              <span class="nav-label">演练考核</span>
             </button>
             <button data-nav-page="parameters" title="参数配置">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
@@ -1366,6 +1374,106 @@
             <div id="traineeRuntimeLogPager" class="runtime-log-pager" aria-label="运行日志分页"></div>
           </section>
         </section>
+
+        <section class="page-section" data-page="drills">
+          <div class="drill-page-layout">
+            <div class="drill-summary-strip">
+              <div class="drill-summary-item"><span>演练状态</span><strong id="traineeDrillStatus" class="drill-status-pill is-idle">待命</strong></div>
+              <i class="drill-summary-sep" aria-hidden="true"></i>
+              <div class="drill-summary-item"><span>所属小组</span><strong id="traineeDrillGroupName">—</strong></div>
+              <i class="drill-summary-sep" aria-hidden="true"></i>
+              <div class="drill-summary-item"><span>当前考题</span><strong id="traineeDrillScenarioName">—</strong></div>
+              <i class="drill-summary-sep" aria-hidden="true"></i>
+              <div class="drill-summary-item"><span>考核进度</span><strong id="traineeDrillProgress" class="mono-cell">—</strong></div>
+              <i class="drill-summary-sep" aria-hidden="true"></i>
+              <div class="drill-summary-item"><span>实时排名</span><strong id="traineeDrillRank" class="mono-cell">—</strong></div>
+              <i class="drill-summary-sep" aria-hidden="true"></i>
+              <div class="drill-summary-item"><span>当前得分</span><strong id="traineeDrillScore" class="mono-cell">—</strong></div>
+            </div>
+
+            <section class="panel drill-launch-panel">
+              <div class="drill-launch-bar trainee-drill-connect-bar">
+                <label class="compact-field">教员台地址
+                  <input id="traineeDrillHubInput" class="drill-input-hub" type="url" list="traineeDrillHubHistory" value="http://127.0.0.1:18710" autocomplete="off" />
+                  <datalist id="traineeDrillHubHistory">
+                    <option value="http://127.0.0.1:18710"></option>
+                  </datalist>
+                </label>
+                <button id="traineeDrillRefreshBtn" type="button" class="compact-action-btn">刷新发现</button>
+                <label class="compact-field">演练小组
+                  <select id="traineeDrillGroupSelect" class="drill-group-select"></select>
+                </label>
+                <button id="traineeDrillJoinBtn" type="button" class="primary">一键接入演练</button>
+                <span class="drill-toolbar-spacer" aria-hidden="true"></span>
+                <div class="trainee-drill-quick-nav" aria-label="快捷处置入口">
+                  <button type="button" class="compact-action-btn" data-trainee-drill-jump="screen">大屏主画面</button>
+                  <button type="button" class="compact-action-btn" data-trainee-drill-jump="diagram">接线图</button>
+                  <button type="button" class="compact-action-btn" data-trainee-drill-jump="commands">控制指令</button>
+                  <button type="button" class="compact-action-btn" data-trainee-drill-jump="renewable"><span>新能源控制</span><i id="traineeDrillRenewableStateBadge" class="drill-shortcut-dot" aria-hidden="true"></i></button>
+                </div>
+              </div>
+              <div id="traineeDrillTaskBanner" class="drill-task-banner">
+                <span id="traineeDrillLinkMeta" class="mono-cell">教员台未连接</span>
+              </div>
+            </section>
+
+            <div class="drill-split-two">
+              <section class="panel drill-fill-panel">
+                <div class="panel-head compact-panel-head">
+                  <h2>本组四项考核指标与实时得分</h2>
+                  <span id="traineeDrillControlModePill" class="drill-link-pill is-offline">待接入</span>
+                </div>
+                <div class="drill-table-wrap">
+                  <table class="drill-table">
+                    <thead>
+                      <tr>
+                        <th>考核维度</th>
+                        <th class="numeric-cell">实时指标</th>
+                        <th class="numeric-cell">得分 / 满分</th>
+                        <th>评定说明</th>
+                      </tr>
+                    </thead>
+                    <tbody id="traineeDrillMetricsBody">
+                      <tr><td colspan="4" class="drill-empty-cell">暂无进行中的演练场次</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+                <div id="traineeDrillCommentBox" class="drill-comment-strip" hidden></div>
+              </section>
+
+              <section class="panel drill-fill-panel">
+                <div class="panel-head compact-panel-head">
+                  <h2>同场排行与演练成绩单</h2>
+                  <div class="drill-report-head-actions">
+                    <select id="traineeDrillSessionSelect" aria-label="选择演练场次"></select>
+                    <button id="traineeDrillExportCsvBtn" type="button" class="compact-action-btn" disabled>导出 CSV</button>
+                    <button id="traineeDrillExportHtmlBtn" type="button" class="primary compact-action-btn" disabled>打印成绩单</button>
+                  </div>
+                </div>
+                <div class="drill-table-wrap">
+                  <table class="drill-table">
+                    <thead>
+                      <tr>
+                        <th class="drill-col-center">排名</th>
+                        <th>学员小组</th>
+                        <th class="numeric-cell">恢复供电耗时</th>
+                        <th class="numeric-cell">越限次数</th>
+                        <th class="numeric-cell">弃风弃光率</th>
+                        <th class="numeric-cell">耗油量</th>
+                        <th class="numeric-cell">总分</th>
+                        <th>等级</th>
+                        <th>操作</th>
+                      </tr>
+                    </thead>
+                    <tbody id="traineeDrillRankBody">
+                      <tr><td colspan="9" class="drill-empty-cell">暂无演练成绩记录</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </div>
+          </div>
+        </section>
       </main>
         </div>
       </div>
@@ -1860,6 +1968,36 @@
       </form>
     </dialog>
 
+    <dialog id="traineeDrillDetailDialog" class="remote-control-dialog drill-detail-dialog" aria-labelledby="traineeDrillDetailTitle">
+      <form method="dialog" class="remote-control-form">
+        <div class="remote-control-head">
+          <div>
+            <h2 id="traineeDrillDetailTitle">演练成绩单</h2>
+            <p id="traineeDrillDetailSub">—</p>
+          </div>
+          <button id="closeTraineeDrillDetailBtn" class="dialog-close-button" type="button" aria-label="关闭成绩单窗口">×</button>
+        </div>
+        <div class="drill-detail-hero">
+          <div>
+            <div class="drill-detail-label">总分与等级</div>
+            <strong id="traineeDrillDetailGrade" class="drill-detail-grade">—</strong>
+          </div>
+          <div id="traineeDrillDetailTotalScore" class="drill-detail-score">0.0</div>
+        </div>
+        <div id="traineeDrillDetailBreakdown" class="drill-breakdown-grid"></div>
+        <div class="drill-detail-section">
+          <strong>综合评语</strong>：<span id="traineeDrillDetailComment">—</span>
+        </div>
+        <div class="drill-detail-section">
+          <strong>越限告警明细</strong>
+          <ul id="traineeDrillDetailAlerts" class="drill-alerts-list"></ul>
+        </div>
+        <div class="dialog-actions">
+          <button id="confirmTraineeDrillDetailBtn" class="primary" type="button">关闭</button>
+        </div>
+      </form>
+    </dialog>
+
     <dialog id="dangerConfirmDialog" class="danger-confirm-dialog" aria-labelledby="dangerConfirmTitle" aria-describedby="dangerConfirmMessage">
       <div class="danger-confirm-card">
         <div class="danger-confirm-head">
@@ -1875,16 +2013,17 @@
       </div>
     </dialog>
     <div id="uiToastContainer" class="ui-toast-container" aria-live="polite" aria-atomic="false"></div>
-    <script defer src="/js/00-i18n.js?v=20261202-manual"></script>
-    <script defer src="/js/01-state-core.js?v=20261202-manual"></script>
-    <script defer src="/js/02-diagram-core.js?v=20261202-manual"></script>
-    <script defer src="/js/03-diagram-editor.js?v=20261202-manual"></script>
-    <script defer src="/js/04-receive-models.js?v=20261202-manual"></script>
-    <script defer src="/js/05-curves.js?v=20261202-manual"></script>
-    <script defer src="/js/06-renewable-control.js?v=20261202-manual"></script>
-    <script defer src="/js/07-measurements-commands.js?v=20261202-manual"></script>
-    <script defer src="/js/08-bootstrap.js?v=20261202-manual"></script>
-    <script defer src="/js/09-ux-enhancements.js?v=20261202-manual"></script>
-    <script defer src="/js/10-scada-cockpit.js?v=20261202-manual"></script>
+    <script defer src="/js/00-i18n.js?v=20261202-all2"></script>
+    <script defer src="/js/01-state-core.js?v=20261202-all2"></script>
+    <script defer src="/js/02-diagram-core.js?v=20261202-all2"></script>
+    <script defer src="/js/03-diagram-editor.js?v=20261202-all2"></script>
+    <script defer src="/js/04-receive-models.js?v=20261202-all2"></script>
+    <script defer src="/js/05-curves.js?v=20261202-all2"></script>
+    <script defer src="/js/06-renewable-control.js?v=20261202-all2"></script>
+    <script defer src="/js/07-measurements-commands.js?v=20261202-all2"></script>
+    <script defer src="/js/08-bootstrap.js?v=20261202-all2"></script>
+    <script defer src="/js/09-ux-enhancements.js?v=20261202-all2"></script>
+    <script defer src="/js/10-scada-cockpit.js?v=20261202-all2"></script>
+    <script defer src="/js/11-drills.js?v=20261202-all2"></script>
   </body>
 </html>

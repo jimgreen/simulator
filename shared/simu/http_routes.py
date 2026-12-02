@@ -5,9 +5,11 @@ from __future__ import annotations
 import base64
 import copy
 import hashlib
+import ipaddress
 import json
 import logging
 import os
+import re
 import threading
 import time
 from dataclasses import dataclass
@@ -1056,16 +1058,16 @@ class PolarMicrogridHandler(BaseHTTPRequestHandler):
             return remote_path
         return urljoin(base_url + "/", remote_path.lstrip("/"))
 
-    def _handle_trainee_model_initialize(self, payload: Mapping[str, Any]) -> None:
-        if self._ctx.role != "trainee":
-            raise JsonApiError(404, "Unknown API route: /api/trainee/model-initialize")
-        target = self._target_service(payload)
+    def _perform_trainee_model_initialize(
+        self,
+        target: PolarMicrogridSimulator,
+        raw_link: str,
+    ) -> dict[str, Any]:
+        """从教员模型子服务下载定义压缩包并初始化覆盖当前学员本地模型。"""
         if target.trainee_receive_state().get("active"):
             raise JsonApiError(409, "当前模型正在接收中，不能执行模型初始化。")
 
-        connection = self._resolve_trainee_connection(
-            str(payload.get("link", payload.get("interaction_link", "")))
-        )
+        connection = self._resolve_trainee_connection(raw_link)
         archive_url = self._connection_url(connection, "definition_archive_path")
         archive_payload = self._json_request_to_url(archive_url, timeout=30.0)
         if not isinstance(archive_payload, Mapping):
@@ -1080,9 +1082,7 @@ class PolarMicrogridHandler(BaseHTTPRequestHandler):
 
         exchange_invalidated = False
         try:
-            # Download and archive parsing stay outside the mutation locks.
             parsed_archive = _parse_definition_archive(archive_data)
-            # Global mutation order: definition -> service -> exchange.
             with target.definition_update_lock:
                 with target.lock:
                     _require_active_service_instance_locked(target)
@@ -1119,29 +1119,21 @@ class PolarMicrogridHandler(BaseHTTPRequestHandler):
 
         if self._ctx.exchange is not None and not exchange_invalidated:
             self._ctx.exchange.invalidate_model(target.model_id)
-        self._send_json(
-            {
-                "model": target.model_info(),
-                "selected_model_id": target.model_id,
-                "connection": connection,
-                "receive_state": receive_state,
-                "imported": imported,
-                **self._model_catalog(),
-            }
-        )
-
-    def _handle_trainee_receive(self, payload: Mapping[str, Any]) -> None:
-        if self._ctx.role != "trainee":
-            raise JsonApiError(404, "Unknown API route: /api/trainee/receive")
-        target = self._target_service(payload)
-        raw_active = payload.get("active", True)
-        active = raw_active if isinstance(raw_active, bool) else str(raw_active).strip().lower() not in {
-            "",
-            "0",
-            "false",
-            "no",
-            "off",
+        return {
+            "model": target.model_info(),
+            "selected_model_id": target.model_id,
+            "connection": connection,
+            "receive_state": receive_state,
+            "imported": imported,
+            **self._model_catalog(),
         }
+
+    def _perform_trainee_receive_toggle(
+        self,
+        target: PolarMicrogridSimulator,
+        active: bool,
+    ) -> dict[str, Any]:
+        """启停指定学员本地模型的实时数据接收，并同步通知交换与新能源控制管理器。"""
         exchange_notified = False
         with target.lock:
             _require_active_service_instance_locked(target)
@@ -1158,9 +1150,6 @@ class PolarMicrogridHandler(BaseHTTPRequestHandler):
                 if self._ctx.exchange is not None:
                     invalidate = getattr(self._ctx.exchange, "invalidate_model_for_service", None)
                     if callable(invalidate):
-                        # A receive start is a new local history lifecycle. Clear
-                        # cached snapshots and measurement history before the
-                        # active flag can wake the backend polling worker.
                         invalidate(target)
                     elif self._ctx.captured_service_is_current(target):
                         self._ctx.exchange.invalidate_model(target.model_id)
@@ -1191,7 +1180,440 @@ class PolarMicrogridHandler(BaseHTTPRequestHandler):
                     pass
             elif self._ctx.captured_service_is_current(target):
                 self._ctx.renewable_manager.receive_state_changed(target.model_id)
+        return dict(next_state)
+
+    def _handle_trainee_model_initialize(self, payload: Mapping[str, Any]) -> None:
+        if self._ctx.role != "trainee":
+            raise JsonApiError(404, "Unknown API route: /api/trainee/model-initialize")
+        target = self._target_service(payload)
+        raw_link = str(payload.get("link", payload.get("interaction_link", "")))
+        result = self._perform_trainee_model_initialize(target, raw_link)
+        self._send_json(result)
+
+    def _handle_trainee_receive(self, payload: Mapping[str, Any]) -> None:
+        if self._ctx.role != "trainee":
+            raise JsonApiError(404, "Unknown API route: /api/trainee/receive")
+        target = self._target_service(payload)
+        raw_active = payload.get("active", True)
+        if raw_active is None:
+            active = False
+        elif isinstance(raw_active, bool):
+            active = raw_active
+        else:
+            active = str(raw_active).strip().lower() not in {
+                "",
+                "0",
+                "false",
+                "no",
+                "off",
+                "none",
+                "null",
+            }
+        next_state = self._perform_trainee_receive_toggle(target, active)
         self._send_json(next_state)
+
+    def _is_trusted_teacher_host(self, hostname: str, receive_state: Optional[Mapping[str, Any]] = None) -> bool:
+        """校验教员台主机是否属于本机回环、局域网私有地址或已信任上游主机，防范 SSRF。"""
+        host = str(hostname or "").strip().lower()
+        if not host:
+            return False
+        if host in {"localhost", "127.0.0.1", "::1"}:
+            return True
+        trusted_hosts: set[str] = set()
+        for url_candidate in (
+            self._ctx.sim_url,
+            str((receive_state or {}).get("teacher_api_base") or ""),
+        ):
+            if url_candidate:
+                parsed = urlparse(url_candidate)
+                if parsed.hostname:
+                    trusted_hosts.add(parsed.hostname.lower())
+        if host in trusted_hosts:
+            return True
+        try:
+            ip = ipaddress.ip_address(host)
+            return bool(ip.is_loopback or (ip.is_private and not ip.is_link_local and not ip.is_unspecified))
+        except ValueError:
+            return False
+
+    def _resolve_teacher_hub_url(
+        self,
+        explicit_hub: str = "",
+        receive_state: Optional[Mapping[str, Any]] = None,
+    ) -> str:
+        """推导并校验教员台控制面根地址（默认 http://127.0.0.1:18710）。"""
+        raw = str(explicit_hub or "").strip()
+        if raw:
+            parsed = urlparse(raw if "://" in raw else f"http://{raw}")
+            if parsed.scheme in {"http", "https"} and parsed.hostname and not parsed.username and not parsed.password:
+                if not self._is_trusted_teacher_host(parsed.hostname, receive_state):
+                    raise JsonApiError(400, f"教员台地址主机不受信任（仅允许本机/内网或已配置上游）：{parsed.hostname}")
+                port_part = f":{parsed.port}" if parsed.port else ""
+                return f"{parsed.scheme}://{parsed.hostname}{port_part}".rstrip("/")
+            raise JsonApiError(400, f"教员台地址格式无效：{raw}")
+        if self._ctx.sim_url:
+            parsed_sim = urlparse(self._ctx.sim_url)
+            if parsed_sim.scheme in {"http", "https"} and parsed_sim.netloc:
+                return f"{parsed_sim.scheme}://{parsed_sim.netloc}".rstrip("/")
+        teacher_base = str((receive_state or {}).get("teacher_api_base") or "").strip()
+        if teacher_base:
+            parsed_base = urlparse(teacher_base)
+            if parsed_base.scheme in {"http", "https"} and parsed_base.hostname:
+                return f"{parsed_base.scheme}://{parsed_base.hostname}:18710"
+        return "http://127.0.0.1:18710"
+
+    def _trainee_control_telemetry(self, target: PolarMicrogridSimulator) -> dict[str, Any]:
+        """轻量收集学员台当前接收状态、新能源调控真实运行模式及远程指令下发计数。"""
+        receive_state = dict(target.trainee_receive_state())
+        renewable_running = False
+        renewable_mode = "manual"
+        if self._ctx.renewable_manager is not None:
+            try:
+                opts = {
+                    "refresh": False,
+                    "compact": True,
+                    "include_performance": False,
+                    "include_trend": False,
+                    "after_log_seq": 2_000_000_000,
+                }
+                state_for_service = getattr(self._ctx.renewable_manager, "state_for_service", None)
+                if callable(state_for_service):
+                    rc = state_for_service(target, **opts)
+                else:
+                    rc = self._ctx.renewable_manager.state(target.model_id, **opts)
+                if isinstance(rc, Mapping):
+                    run_state = str(rc.get("runState") or rc.get("run_state") or "").strip().lower()
+                    enabled = bool(rc.get("enabled") or rc.get("running") or rc.get("active") or run_state == "running")
+                    loop_mode = str(rc.get("loopMode") or rc.get("loop_mode") or rc.get("controlMode") or "").strip().lower()
+                    if enabled and run_state != "stopped":
+                        renewable_running = True
+                        renewable_mode = "open_loop" if loop_mode in {"open", "open_loop", "open-loop"} else "closed_loop"
+            except Exception:
+                pass
+
+        cmd_count = 0
+        if self._ctx.exchange is not None:
+            try:
+                ex_states = getattr(self._ctx.exchange, "_states", None)
+                if isinstance(ex_states, Mapping):
+                    ex_st = ex_states.get(target.model_id)
+                    if ex_st is not None:
+                        cmd_count = max(
+                            int(getattr(ex_st, "command_success_count", 0) or 0),
+                            int(getattr(ex_st, "command_accepted_count", 0) or 0),
+                        )
+            except Exception:
+                pass
+        if cmd_count == 0:
+            try:
+                with target.lock:
+                    cmd_count = len(getattr(target, "command_history", ()) or ())
+            except Exception:
+                pass
+
+        return {
+            "receive_state": receive_state,
+            "receive_active": bool(receive_state.get("active")),
+            "renewable_running": renewable_running,
+            "renewable_mode": renewable_mode,
+            "command_count": cmd_count,
+        }
+
+    def _post_json_quiet(self, url: str, payload: Mapping[str, Any], timeout: float = 1.5) -> Optional[Mapping[str, Any]]:
+        """轻量向教员台发送心跳/报到（禁重定向，网络不通时静默忽略以免阻塞学员页面）。"""
+        try:
+            body = json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")
+            req = Request(
+                url,
+                data=body,
+                headers={"Content-Type": "application/json; charset=utf-8", "Accept": "application/json"},
+                method="POST",
+            )
+            with local_urlopen(req, timeout=timeout, allow_redirects=False) as resp:
+                raw = resp.read(256 * 1024).decode("utf-8", errors="replace")
+                parsed = json.loads(raw) if raw else {}
+                return parsed if isinstance(parsed, Mapping) else {}
+        except Exception:
+            return None
+
+    def _post_json_async(self, url: str, payload: Mapping[str, Any], timeout: float = 1.5) -> None:
+        """在后台守护线程异步上报心跳，避免串行拉长学员台轮询响应。"""
+        threading.Thread(
+            target=self._post_json_quiet,
+            args=(url, dict(payload), timeout),
+            name="trainee-drill-checkin",
+            daemon=True,
+        ).start()
+
+    def _handle_trainee_drills_status(self) -> None:
+        """学员台获取教员台演练考核全局状态，智能匹配本组并异步回传在线心跳。"""
+        if self._ctx.role != "trainee":
+            raise JsonApiError(404, "Unknown API route: /api/trainee/drills/status")
+        target = self._target_service()
+        query = parse_qs(urlparse(self.path).query)
+        explicit_hub = str((query.get("teacher_hub") or [""])[0]).strip()
+        preferred_group_id = str((query.get("group_id") or [""])[0]).strip()
+        telemetry = self._trainee_control_telemetry(target)
+        receive_state = telemetry["receive_state"]
+        teacher_hub = self._resolve_teacher_hub_url(explicit_hub, receive_state)
+
+        overview: Optional[Mapping[str, Any]] = None
+        connect_error = ""
+        try:
+            req = Request(f"{teacher_hub}/api/drills/overview?session_limit=20", headers={"Accept": "application/json"}, method="GET")
+            with local_urlopen(req, timeout=2.5, allow_redirects=False) as resp:
+                raw = resp.read(4 * 1024 * 1024).decode("utf-8", errors="replace")
+                parsed = json.loads(raw) if raw else {}
+                if isinstance(parsed, Mapping):
+                    overview = parsed
+        except Exception as exc:
+            connect_error = str(exc)
+
+        if overview is None:
+            self._send_json(
+                {
+                    "connected": False,
+                    "error": connect_error or "无法连接教员台演练服务",
+                    "teacher_hub": teacher_hub,
+                    "local_model_id": target.model_id,
+                    "local_receive_state": receive_state,
+                    "renewable_running": telemetry["renewable_running"],
+                    "renewable_mode": telemetry["renewable_mode"],
+                    "command_count": telemetry["command_count"],
+                    "groups": [],
+                    "active_session": None,
+                    "sessions": [],
+                    "matched_group_id": "",
+                    "matched_group": None,
+                }
+            )
+            return
+
+        groups = list(overview.get("groups") or [])
+        teacher_base_norm = str(receive_state.get("teacher_api_base") or "").strip().rstrip("/")
+        teacher_model_id = str(receive_state.get("teacher_model_id") or "").strip()
+
+        # 多组共模时，若用户显式选中的 preferred_group_id 与当前已连模型/地址一致则优先归属该组
+        matched_group: Optional[dict[str, Any]] = None
+        if preferred_group_id:
+            pref_obj = next((g for g in groups if str(g.get("id") or "").strip() == preferred_group_id), None)
+            if pref_obj is not None:
+                pref_url = str(pref_obj.get("service_url") or "").strip().rstrip("/")
+                pref_mid = str(pref_obj.get("model_id") or "").strip()
+                if (teacher_base_norm and pref_url == teacher_base_norm) or (teacher_model_id and pref_mid == teacher_model_id):
+                    matched_group = dict(pref_obj)
+        if matched_group is None and teacher_base_norm:
+            found = next(
+                (
+                    g
+                    for g in groups
+                    if str(g.get("service_url") or "").strip().rstrip("/") == teacher_base_norm
+                ),
+                None,
+            )
+            if found is not None:
+                matched_group = dict(found)
+        if matched_group is None and teacher_model_id:
+            found = next(
+                (g for g in groups if str(g.get("model_id") or "").strip() == teacher_model_id),
+                None,
+            )
+            if found is not None:
+                matched_group = dict(found)
+        if matched_group is None and preferred_group_id:
+            found = next(
+                (g for g in groups if str(g.get("id") or "").strip() == preferred_group_id),
+                None,
+            )
+            if found is not None:
+                matched_group = dict(found)
+
+        matched_group_id = str((matched_group or {}).get("id") or "")
+        # 只要当前已初始化或处于接收中，异步向教员台刷新在线联调心跳，并本地即时回填最新状态防滞后一拍
+        if matched_group_id and (receive_state.get("initialized") or telemetry["receive_active"]):
+            checkin_payload = {
+                "group_id": matched_group_id,
+                "model_id": teacher_model_id or str((matched_group or {}).get("model_id") or ""),
+                "service_url": teacher_base_norm,
+                "trainee_model_id": target.model_id,
+                "receive_active": telemetry["receive_active"],
+                "renewable_running": telemetry["renewable_running"],
+                "renewable_mode": telemetry["renewable_mode"],
+                "command_count": telemetry["command_count"],
+            }
+            self._post_json_async(f"{teacher_hub}/api/drills/trainee/checkin", checkin_payload, timeout=1.5)
+            if matched_group is not None:
+                matched_group["trainee_link"] = {
+                    "online": True,
+                    "receive_active": telemetry["receive_active"],
+                    "renewable_running": telemetry["renewable_running"],
+                    "renewable_mode": telemetry["renewable_mode"],
+                    "command_count": telemetry["command_count"],
+                    "trainee_model_id": target.model_id,
+                    "last_seen_seconds": 0.0,
+                }
+
+        self._send_json(
+            {
+                "connected": True,
+                "error": "",
+                "teacher_hub": teacher_hub,
+                "local_model_id": target.model_id,
+                "local_receive_state": receive_state,
+                "renewable_running": telemetry["renewable_running"],
+                "renewable_mode": telemetry["renewable_mode"],
+                "command_count": telemetry["command_count"],
+                "matched_group_id": matched_group_id,
+                "matched_group": matched_group,
+                "groups": groups,
+                "active_session": overview.get("active_session"),
+                "sessions": list(overview.get("sessions") or [])[:20],
+                "summary": overview.get("summary") or {},
+            }
+        )
+
+    _DRILL_JOIN_LOCK = threading.Lock()
+
+    def _handle_trainee_drills_join(self, payload: Mapping[str, Any]) -> None:
+        """学员台一键接入指定演练小组：防并发、先预检再切换、失败回滚原接收态。"""
+        if self._ctx.role != "trainee":
+            raise JsonApiError(404, "Unknown API route: /api/trainee/drills/join")
+        target = self._target_service(payload)
+        receive_state = target.trainee_receive_state()
+        teacher_hub = self._resolve_teacher_hub_url(str(payload.get("teacher_hub") or ""), receive_state)
+        group_id = str(payload.get("group_id") or "").strip()
+        if not group_id:
+            raise JsonApiError(400, "请选择要接入的演练小组")
+
+        with self._DRILL_JOIN_LOCK:
+            try:
+                req = Request(f"{teacher_hub}/api/drills/overview?session_limit=5", headers={"Accept": "application/json"}, method="GET")
+                with local_urlopen(req, timeout=5.0, allow_redirects=False) as resp:
+                    raw = resp.read(4 * 1024 * 1024).decode("utf-8", errors="replace")
+                    overview = json.loads(raw) if raw else {}
+            except Exception as exc:
+                raise JsonApiError(502, f"无法连接教员台（{teacher_hub}）：{exc}") from exc
+
+            groups = list((overview or {}).get("groups") or [])
+            group = next((g for g in groups if str(g.get("id") or "") == group_id), None)
+            if group is None:
+                raise JsonApiError(404, f"教员台未找到指定演练小组：{group_id}")
+
+            model_id = str(group.get("model_id") or "").strip()
+            service_url = str(group.get("service_url") or group.get("access_link") or "").strip()
+            if service_url and "://" not in service_url:
+                service_url = f"http://{service_url}"
+            service_state = str(group.get("service_state") or "").strip().lower()
+
+            # 若该小组绑定的教员模型尚未运行，自动请教员台拉起并严格校验拉起结果（绝不吞错）
+            if service_state != "running" or not service_url:
+                try:
+                    start_body = json.dumps({"model": model_id, "model_id": model_id}, ensure_ascii=False).encode("utf-8")
+                    start_req = Request(
+                        f"{teacher_hub}/api/simulator-services/start",
+                        data=start_body,
+                        headers={"Content-Type": "application/json; charset=utf-8", "Accept": "application/json"},
+                        method="POST",
+                    )
+                    with local_urlopen(start_req, timeout=20.0, allow_redirects=False) as resp:
+                        start_res = json.loads(resp.read(1024 * 1024).decode("utf-8", errors="replace") or "{}")
+                    svc = start_res.get("service") if isinstance(start_res, Mapping) else {}
+                    if not isinstance(svc, Mapping) or str(svc.get("state") or "").lower() != "running":
+                        raise RuntimeError(f"模型 {model_id} 当前状态为 {svc.get('state') if isinstance(svc, Mapping) else 'unknown'}")
+                    candidate_url = str(svc.get("base_url") or svc.get("access_link") or "").strip()
+                    if candidate_url:
+                        service_url = candidate_url if "://" in candidate_url else f"http://{candidate_url}"
+                except Exception as exc:
+                    raise JsonApiError(502, f"教员模型 {model_id} 未启动且自动拉起失败：{exc}") from exc
+
+            if not service_url:
+                raise JsonApiError(409, f"演练小组绑定的模型 {model_id} 尚未就绪，请先在教员台开考或启动模型。")
+
+            # 0. 先做连接预检，确认上游子服务确实可用后再触碰本地接收状态
+            self._resolve_trainee_connection(service_url)
+
+            was_receiving = bool(target.trainee_receive_state().get("active"))
+            if was_receiving:
+                self._perform_trainee_receive_toggle(target, False)
+
+            try:
+                init_result = self._perform_trainee_model_initialize(target, service_url)
+                active_receive_state = self._perform_trainee_receive_toggle(target, True)
+                init_result["receive_state"] = active_receive_state
+            except Exception:
+                # 若切换中途失败且本地此前有完整接收配置，尽力回滚恢复原接收态
+                if was_receiving:
+                    try:
+                        self._perform_trainee_receive_toggle(target, True)
+                    except Exception:
+                        pass
+                raise
+
+            telemetry = self._trainee_control_telemetry(target)
+            checkin_res = self._post_json_quiet(
+                f"{teacher_hub}/api/drills/trainee/checkin",
+                {
+                    "group_id": group_id,
+                    "model_id": model_id,
+                    "service_url": str(active_receive_state.get("teacher_api_base") or service_url).rstrip("/"),
+                    "trainee_model_id": target.model_id,
+                    "receive_active": True,
+                    "renewable_running": telemetry["renewable_running"],
+                    "renewable_mode": telemetry["renewable_mode"],
+                    "command_count": telemetry["command_count"],
+                },
+                timeout=2.0,
+            )
+
+            self._send_json(
+                {
+                    **init_result,
+                    "joined_group": group,
+                    "teacher_hub": teacher_hub,
+                    "checkin": checkin_res or {"ok": False},
+                }
+            )
+
+    def _handle_trainee_drills_report(self) -> None:
+        """透传教员台演练成绩单（HTML / CSV），严格校验 session_id、格式、大小与禁重定向。"""
+        if self._ctx.role != "trainee":
+            raise JsonApiError(404, "Unknown API route: /api/trainee/drills/report")
+        target = self._target_service()
+        query = parse_qs(urlparse(self.path).query)
+        session_id = str((query.get("session_id") or [""])[0]).strip()
+        if not session_id or not re.fullmatch(r"[A-Za-z0-9._-]+", session_id):
+            raise JsonApiError(400, "缺少或无效的 session_id 参数")
+        fmt = str((query.get("format") or ["html"])[0]).strip().lower()
+        if fmt not in {"html", "csv"}:
+            raise JsonApiError(400, "不支持的成绩单导出格式，仅支持 html 或 csv")
+        download = "1" if str((query.get("download") or ["1" if fmt == "csv" else "0"])[0]).strip().lower() in {"1", "true", "yes"} else "0"
+        explicit_hub = str((query.get("teacher_hub") or [""])[0]).strip()
+        teacher_hub = self._resolve_teacher_hub_url(explicit_hub, target.trainee_receive_state())
+
+        upstream = f"{teacher_hub}/api/drills/sessions/{quote(session_id, safe='')}/report?format={fmt}&download={download}"
+        max_report_bytes = 16 * 1024 * 1024
+        try:
+            req = Request(upstream, method="GET")
+            with local_urlopen(req, timeout=10.0, allow_redirects=False) as resp:
+                data = resp.read(max_report_bytes + 1)
+                if len(data) > max_report_bytes:
+                    raise JsonApiError(502, "成绩单文件体积超出安全限制（16MB）")
+                cdisp = resp.headers.get("Content-Disposition")
+        except JsonApiError:
+            raise
+        except HTTPError as exc:
+            raise JsonApiError(exc.code, f"教员台成绩单接口返回错误（HTTP {exc.code}）") from exc
+        except Exception as exc:
+            raise JsonApiError(502, f"无法从教员台获取成绩单：{exc}") from exc
+
+        ctype = "text/csv; charset=utf-8" if fmt == "csv" else "text/html; charset=utf-8"
+        self.send_response(200)
+        self._cors(cache_control="no-store")
+        self.send_header("Content-Type", ctype)
+        if cdisp and "\r" not in cdisp and "\n" not in cdisp:
+            self.send_header("Content-Disposition", cdisp)
+        self.send_header("Content-Length", str(len(data)))
+        safe_write_bytes(self, data)
 
     def _frame_cache_key(self, target: PolarMicrogridSimulator, scope: str) -> Optional[tuple[Any, ...]]:
         """构造高频只读接口的帧级缓存键；任意运行态或定义版本变化即自动失效。"""
@@ -1398,6 +1820,12 @@ class PolarMicrogridHandler(BaseHTTPRequestHandler):
                 )
             )
             self._send_cached_json(post_ui_key if post_ui_key == ui_cache_key else None, frame)
+        elif path == "/api/trainee/drills/status":
+            self._handle_trainee_drills_status()
+            return
+        elif path == "/api/trainee/drills/report":
+            self._handle_trainee_drills_report()
+            return
         elif path == "/api/models":
             self._send_json(self._model_catalog())
         elif path == MANUAL_DEFINITION_CHANGES_PATH:
@@ -1761,6 +2189,9 @@ class PolarMicrogridHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/trainee/receive":
             self._handle_trainee_receive(payload)
+            return
+        if path == "/api/trainee/drills/join":
+            self._handle_trainee_drills_join(payload)
             return
         if path == "/api/trainee/models/create":
             if self._ctx.role != "trainee" or not hasattr(self._ctx.service, "create_model_slot"):

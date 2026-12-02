@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Mapping
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 from urllib.request import Request
 
 try:
@@ -28,8 +28,10 @@ try:
         send_json_response,
         should_demote_access_log,
     )
+    from .drill_manager import DrillAssessmentManager
     from .simulator_cluster import SimulatorClusterManager
 except ImportError:  # pragma: no cover - legacy direct-module compatibility.
+    from drill_manager import DrillAssessmentManager
     from http_common import (
         CLIENT_DISCONNECT_ERRORS,
         DEFAULT_MAX_JSON_BYTES,
@@ -77,9 +79,18 @@ def make_simulator_proxy_server(
     *,
     static_root: str | Path,
     iec104_host: Any = None,
+    drill_manager: Any = None,
 ) -> ThreadingHTTPServer:
     root = Path(static_root).resolve()
     static_cache = StaticAssetCache()
+    drills = (
+        drill_manager
+        if drill_manager is not None
+        else DrillAssessmentManager(
+            cluster_manager=manager,
+            runtime_root=manager.runtime_root,
+        )
+    )
 
     def _require_iec104_host() -> Any:
         if iec104_host is None or not getattr(iec104_host, "available", False):
@@ -106,6 +117,15 @@ def make_simulator_proxy_server(
             "/api/simulator104/rtu/update",
             "/api/simulator104/channel-define/update",
             "/api/simulator104/reinit-db",
+            "/api/drills/scenarios/save",
+            "/api/drills/scenarios/delete",
+            "/api/drills/groups/save",
+            "/api/drills/groups/delete",
+            "/api/drills/sessions/start",
+            "/api/drills/sessions/finish",
+            "/api/drills/sessions/sample",
+            "/api/drills/sessions/delete",
+            "/api/drills/trainee/checkin",
         }
 
         def log_request(self, code: int | str = "-", size: int | str = "-") -> None:
@@ -141,6 +161,41 @@ def make_simulator_proxy_server(
                     self._send_json({"service_suggestion": manager.suggest_service_address()})
                 elif path == "/api/trainee-link":
                     self._send_trainee_link()
+                elif path == "/api/drills/overview":
+                    query = parse_qs(urlparse(self.path).query)
+                    raw_limit = str((query.get("session_limit") or [""])[0]).strip()
+                    session_limit = int(raw_limit) if raw_limit.isdigit() else None
+                    self._send_json(drills.overview(session_limit=session_limit))
+                elif path.startswith("/api/drills/sessions/") and path.endswith("/report"):
+                    parts = [seg for seg in path.split("/") if seg]
+                    if len(parts) != 5:
+                        raise ValueError("无效的成绩单导出路径")
+                    from urllib.parse import unquote
+                    import re as _re
+                    session_id = unquote(parts[3]).strip()
+                    if not session_id or not _re.fullmatch(r"[A-Za-z0-9._-]+", session_id):
+                        raise ValueError("无效的演练场次标识")
+                    query = parse_qs(urlparse(self.path).query)
+                    fmt = str((query.get("format") or ["html"])[0]).strip().lower()
+                    if fmt not in {"html", "csv"}:
+                        raise ValueError("不支持的成绩单格式，仅支持 html 或 csv")
+                    is_csv = fmt == "csv"
+                    data = drills.export_session_csv(session_id) if is_csv else drills.export_session_html(session_id)
+                    ext = "csv" if is_csv else "html"
+                    ctype = "text/csv; charset=utf-8" if is_csv else "text/html; charset=utf-8"
+                    dl_flag = str((query.get("download") or ["1" if is_csv else "0"])[0]).strip().lower() in {"1", "true", "yes"}
+                    self.send_response(200)
+                    self._cors(cache_control="no-store")
+                    self.send_header("Content-Type", ctype)
+                    if dl_flag:
+                        safe_ascii = _re.sub(r"[^A-Za-z0-9._-]+", "_", session_id)
+                        raw_name = f"极地微电网演练成绩单-{safe_ascii}.{ext}"
+                        self.send_header(
+                            "Content-Disposition",
+                            f'attachment; filename="drill-report-{safe_ascii}.{ext}"; filename*=UTF-8\'\'{quote(raw_name)}',
+                        )
+                    self.send_header("Content-Length", str(len(data)))
+                    safe_write_bytes(self, data)
                 elif path == "/api/simulator104/status":
                     query = parse_qs(urlparse(self.path).query)
                     model_filter = str((query.get("model") or query.get("model_id") or [""])[0]).strip() or None
@@ -275,7 +330,8 @@ def make_simulator_proxy_server(
             except CLIENT_DISCONNECT_ERRORS:
                 return
             except KeyError as exc:
-                self._send_json({"error": str(exc)}, status=404)
+                msg = str(exc.args[0]) if exc.args else str(exc)
+                self._send_json({"error": msg}, status=404)
             except PayloadTooLargeError as exc:
                 self._send_json({"error": str(exc)}, status=413)
             except (OSError, RuntimeError, ValueError) as exc:
@@ -284,6 +340,9 @@ def make_simulator_proxy_server(
                 if isinstance(validation, Mapping):
                     error_payload["validation"] = dict(validation)
                 self._send_json(error_payload, status=400)
+            except Exception as exc:
+                logging.getLogger("simu.web").exception("Simulator proxy GET error")
+                self._send_json({"error": f"服务器内部异常：{exc}"}, status=500)
 
         def _send_trainee_link(self) -> None:
             values = parse_qs(urlparse(self.path).query)
@@ -339,6 +398,9 @@ def make_simulator_proxy_server(
                     self._send_json({"model": model, **manager.catalog()})
                     return
                 elif path == "/api/models/delete":
+                    target_del = str(model_id or "").strip()
+                    if target_del and callable(getattr(drills, "has_running_model", None)) and drills.has_running_model(target_del):
+                        raise ValueError(f"模型 {target_del} 正在参与进行中的分组演练，请先收卷后再删除。")
                     deleted = manager.delete_model(model_id)
                     if iec104_host is not None and callable(getattr(iec104_host, "remove_model", None)):
                         deleted_id = str(deleted.get("id") or model_id or "").strip()
@@ -439,6 +501,45 @@ def make_simulator_proxy_server(
                     result = iec104_host.reinit_database()
                     self._send_json(result)
                     return
+                elif path == "/api/drills/scenarios/save":
+                    item = drills.save_scenario(payload)
+                    self._send_json({"scenario": item, **drills.overview()})
+                    return
+                elif path == "/api/drills/scenarios/delete":
+                    res = drills.delete_scenario(str(payload.get("id") or payload.get("scenario_id") or ""))
+                    self._send_json({**res, **drills.overview()})
+                    return
+                elif path == "/api/drills/groups/save":
+                    item = drills.save_group(payload)
+                    self._send_json({"group": item, **drills.overview()})
+                    return
+                elif path == "/api/drills/groups/delete":
+                    res = drills.delete_group(str(payload.get("id") or payload.get("group_id") or ""))
+                    self._send_json({**res, **drills.overview()})
+                    return
+                elif path == "/api/drills/sessions/start":
+                    session = drills.start_session(payload)
+                    self._send_json({"session": session, **drills.overview()})
+                    return
+                elif path == "/api/drills/sessions/finish":
+                    session = drills.finish_session(
+                        str(payload.get("session_id") or "").strip() or None,
+                        pause_clock=self._parse_bool_flag(payload.get("pause_clock", True), default=True),
+                    )
+                    self._send_json({"session": session, **drills.overview()})
+                    return
+                elif path == "/api/drills/sessions/sample":
+                    session = drills.sample_active_sessions()
+                    self._send_json({"session": session, **drills.overview()})
+                    return
+                elif path == "/api/drills/sessions/delete":
+                    res = drills.delete_session(str(payload.get("session_id") or payload.get("id") or ""))
+                    self._send_json({**res, **drills.overview()})
+                    return
+                elif path == "/api/drills/trainee/checkin":
+                    res = drills.checkin_trainee(payload)
+                    self._send_json(res)
+                    return
                 elif path.startswith("/api/rtus/"):
                     parts = [seg for seg in path.split("/") if seg]
                     if (
@@ -465,7 +566,8 @@ def make_simulator_proxy_server(
             except CLIENT_DISCONNECT_ERRORS:
                 return
             except KeyError as exc:
-                self._send_json({"error": str(exc)}, status=404)
+                msg = str(exc.args[0]) if exc.args else str(exc)
+                self._send_json({"error": msg}, status=404)
             except PayloadTooLargeError as exc:
                 self._send_json({"error": str(exc)}, status=413)
             except (OSError, RuntimeError, ValueError) as exc:
@@ -474,6 +576,9 @@ def make_simulator_proxy_server(
                 if isinstance(validation, Mapping):
                     body["validation"] = dict(validation)
                 self._send_json(body, status=400)
+            except Exception as exc:
+                logging.getLogger("simu.web").exception("Simulator proxy POST error")
+                self._send_json({"error": f"服务器内部异常：{exc}"}, status=500)
 
         @staticmethod
         def _server_helpers():
@@ -843,8 +948,15 @@ def make_simulator_proxy_server(
         daemon_threads = True
         _manager_closed = False
         _iec104_closed = False
+        _drills_closed = False
 
         def server_close(self) -> None:
+            if drills is not None and not self._drills_closed:
+                self._drills_closed = True
+                try:
+                    drills.close()
+                except Exception:
+                    logging.getLogger("simu.web").exception("Failed to close drill assessment manager")
             if iec104_host is not None and not self._iec104_closed:
                 self._iec104_closed = True
                 close_fn = getattr(iec104_host, "close", None)
@@ -861,4 +973,5 @@ def make_simulator_proxy_server(
     server = ManagedSimulatorProxyServer(server_address, SimulatorProxyHandler)
     server.cluster_manager = manager  # type: ignore[attr-defined]
     server.iec104_host = iec104_host  # type: ignore[attr-defined]
+    server.drill_manager = drills  # type: ignore[attr-defined]
     return server

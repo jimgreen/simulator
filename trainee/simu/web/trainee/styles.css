@@ -7386,13 +7386,13 @@ table tbody tr:hover {
   color: #f8fafc;
 }
 
-:root[data-color-scheme="dark"] button:not(.primary):not(.danger-button):not(.is-active):not(.topbar-alert-badge):not(.is-running):not(.ui-toast-close) {
+:root[data-color-scheme="dark"] button:not(.primary):not(.danger-button):not(.danger-outline):not(.is-active):not(.topbar-alert-badge):not(.topbar-drill-badge):not(.is-running):not(.ui-toast-close) {
   background: var(--surface-subtle);
   color: var(--ink);
   border-color: var(--line-strong);
 }
 
-:root[data-color-scheme="dark"] button:not(.primary):not(.danger-button):not(.is-active):not(.topbar-alert-badge):not(.is-running):not(.ui-toast-close):hover {
+:root[data-color-scheme="dark"] button:not(.primary):not(.danger-button):not(.danger-outline):not(.is-active):not(.topbar-alert-badge):not(.topbar-drill-badge):not(.is-running):not(.ui-toast-close):hover {
   background: var(--surface-hover);
   border-color: var(--teal);
   color: var(--ink);

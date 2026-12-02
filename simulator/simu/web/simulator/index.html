@@ -64,9 +64,9 @@
         }
       } catch (_e) {}
     </script>
-    <link rel="stylesheet" href="/styles.css?v=20261202-manual" />
-    <link rel="stylesheet" href="/themes-common.css?v=20261202-manual" />
-    <link rel="stylesheet" href="/scada-cockpit.css?v=20261202-manual" />
+    <link rel="stylesheet" href="/styles.css?v=20261202-all2" />
+    <link rel="stylesheet" href="/themes-common.css?v=20261202-all2" />
+    <link rel="stylesheet" href="/scada-cockpit.css?v=20261202-all2" />
   </head>
   <body>
     <div class="app-shell" data-default-page="screen">
@@ -166,6 +166,10 @@
           </div>
         </div>
         <div class="topbar-utility-group">
+          <button id="topbarDrillBadge" class="topbar-drill-badge" type="button" hidden title="查看正在进行的分组演练">
+            <span class="drill-pulse-dot" aria-hidden="true"></span>
+            <span id="topbarDrillBadgeText">演练进行中</span>
+          </button>
           <button id="topbarAlertBadge" class="topbar-alert-badge" type="button" hidden title="查看未恢复的潮流告警">
             <span class="alert-pulse-dot" aria-hidden="true"></span>
             <span id="topbarAlertBadgeText">潮流异常</span>
@@ -240,6 +244,10 @@
             <button data-nav-page="measurements" title="实时量测">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12h4l2.5-6 4 12 2.5-6H22"/></svg>
               <span class="nav-label">实时量测</span>
+            </button>
+            <button data-nav-page="drills" title="演练考核">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4Z"/><path d="M7 6H4a2 2 0 0 0 0 4h3M17 6h3a2 2 0 0 1 0 4h-3"/></svg>
+              <span class="nav-label">演练考核</span>
             </button>
             <button data-nav-page="logs" title="运行日志">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h6"/></svg>
@@ -1769,6 +1777,231 @@
             </div>
           </div>
         </section>
+
+        <section class="page-section" data-page="drills">
+          <div class="drill-page-layout">
+            <div class="drill-summary-strip">
+              <div class="drill-summary-item"><span>演练状态</span><strong id="drillSummaryStatus" class="drill-status-pill is-idle">待命</strong></div>
+              <i class="drill-summary-sep" aria-hidden="true"></i>
+              <div class="drill-summary-item"><span>学员小组数</span><strong id="drillSummaryGroups" class="mono-cell">0</strong></div>
+              <i class="drill-summary-sep" aria-hidden="true"></i>
+              <div class="drill-summary-item"><span>学员在线</span><strong id="drillSummaryOnline" class="mono-cell">0 / 0</strong></div>
+              <i class="drill-summary-sep" aria-hidden="true"></i>
+              <div class="drill-summary-item"><span>故障考题数</span><strong id="drillSummaryScenarios" class="mono-cell">0</strong></div>
+              <i class="drill-summary-sep" aria-hidden="true"></i>
+              <div class="drill-summary-item"><span>历史成绩单</span><strong id="drillSummarySessions" class="mono-cell">0</strong></div>
+              <i class="drill-summary-sep" aria-hidden="true"></i>
+              <div class="drill-summary-item"><span>当前场次</span><strong id="drillSummaryActiveTitle">—</strong></div>
+            </div>
+
+            <div class="drill-toolbar-row">
+              <div class="sub-tabs" role="tablist" aria-label="演练考核视图切换">
+                <button type="button" class="is-active" data-drill-tab="live" role="tab" aria-selected="true">演练监控与开考</button>
+                <button type="button" data-drill-tab="setup" role="tab" aria-selected="false">分组与考题</button>
+                <button type="button" data-drill-tab="reports" role="tab" aria-selected="false">成绩单与排行</button>
+              </div>
+              <div class="toolbar-actions">
+                <button id="drillSampleNowBtn" type="button" class="compact-action-btn" disabled>立即采样</button>
+                <button id="drillFinishBtn" type="button" class="compact-action-btn danger-button" disabled>收卷评分</button>
+              </div>
+            </div>
+
+            <!-- 页签 1：演练监控与开考 -->
+            <div class="drill-pane" data-drill-pane="live">
+              <section class="panel drill-launch-panel">
+                <div class="drill-launch-bar">
+                  <label class="compact-field">选择考题
+                    <select id="drillLaunchScenarioSelect"></select>
+                  </label>
+                  <label class="compact-field">考核时长(分)
+                    <input id="drillLaunchDuration" class="drill-input-xs" type="number" min="1" max="1440" value="30" />
+                  </label>
+                  <input id="drillLaunchTitle" class="drill-input-md" type="text" placeholder="场次名称（可选）" />
+                  <button id="drillStartBtn" type="button" class="primary">一键开考</button>
+                </div>
+                <div class="drill-group-picker">
+                  <span class="drill-group-picker-label">参演小组</span>
+                  <button id="drillSelectAllGroupsBtn" type="button" class="compact-action-btn drill-mini-btn">全选</button>
+                  <button id="drillClearGroupsBtn" type="button" class="compact-action-btn drill-mini-btn">清空</button>
+                  <div id="drillLaunchGroupPicker" class="drill-group-chips-wrap"></div>
+                </div>
+              </section>
+
+              <section class="panel drill-fill-panel">
+                <div class="panel-head compact-panel-head">
+                  <h2>多组实时演练监控与自动计分</h2>
+                  <span id="drillLiveSessionMeta" class="mono-cell">暂无进行中的演练场次</span>
+                </div>
+                <div class="drill-table-wrap">
+                  <table class="drill-table">
+                    <thead>
+                      <tr>
+                        <th class="drill-col-center">排名</th>
+                        <th>学员小组</th>
+                        <th>绑定模型</th>
+                        <th>学员联调</th>
+                        <th class="numeric-cell">仿真时刻</th>
+                        <th class="numeric-cell">恢复供电耗时</th>
+                        <th class="numeric-cell">越限次数</th>
+                        <th class="numeric-cell">弃风弃光率</th>
+                        <th class="numeric-cell">耗油量</th>
+                        <th class="numeric-cell">实时得分</th>
+                        <th>操作</th>
+                      </tr>
+                    </thead>
+                    <tbody id="drillLiveTableBody">
+                      <tr><td colspan="11" class="drill-empty-cell">暂无进行中的演练场次</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </div>
+
+            <!-- 页签 2：分组与考题配置 -->
+            <div class="drill-pane" data-drill-pane="setup" hidden>
+              <div class="drill-split-two">
+                <section class="panel drill-fill-panel">
+                  <div class="panel-head compact-panel-head">
+                    <h2>小组管理</h2>
+                    <span id="drillGroupEditBadge" class="drill-edit-badge" hidden>编辑中</span>
+                  </div>
+                  <div class="drill-inline-form">
+                    <input id="drillGroupIdInput" type="hidden" />
+                    <label class="compact-field">名称
+                      <input id="drillGroupNameInput" class="drill-input-sm" type="text" placeholder="小组名称" />
+                    </label>
+                    <label class="compact-field">成员
+                      <input id="drillGroupMembersInput" class="drill-input-sm" type="text" placeholder="成员（逗号分隔）" />
+                    </label>
+                    <label class="compact-field">模型
+                      <select id="drillGroupModelSelect" aria-label="绑定模型"></select>
+                    </label>
+                    <label class="compact-field">克隆
+                      <select id="drillGroupCloneSelect" aria-label="克隆基线"></select>
+                    </label>
+                    <button id="drillSaveGroupBtn" type="button" class="primary compact-action-btn">保存小组</button>
+                    <button id="drillCancelGroupEditBtn" type="button" class="compact-action-btn" hidden>取消</button>
+                  </div>
+                  <div class="drill-table-wrap">
+                    <table class="drill-table">
+                      <thead>
+                        <tr><th>小组名称</th><th>成员</th><th>绑定模型</th><th>访问链接</th><th>操作</th></tr>
+                      </thead>
+                      <tbody id="drillGroupsTableBody"></tbody>
+                    </table>
+                  </div>
+                </section>
+
+                <section class="panel drill-fill-panel">
+                  <div class="panel-head compact-panel-head">
+                    <h2>考题管理</h2>
+                    <span id="drillScenarioEditBadge" class="drill-edit-badge" hidden>编辑中</span>
+                  </div>
+                  <div class="drill-inline-form">
+                    <input id="drillScenarioIdInput" type="hidden" />
+                    <label class="compact-field">名称
+                      <input id="drillScenarioNameInput" class="drill-input-sm" type="text" placeholder="考题名称" />
+                    </label>
+                    <label class="compact-field">难度
+                      <select id="drillScenarioDifficultySelect" aria-label="难度">
+                        <option value="初级">初级</option>
+                        <option value="中级" selected>中级</option>
+                        <option value="高级">高级</option>
+                      </select>
+                    </label>
+                    <label class="compact-field">时长
+                      <input id="drillScenarioDurationInput" class="drill-input-xs" type="number" min="1" max="1440" value="30" />
+                    </label>
+                    <label class="compact-field">工况预设
+                      <select id="drillScenarioWeatherPresetSelect" aria-label="工况预设">
+                        <option value="">自定义参数</option>
+                        <option value="blizzard">暴风雪切出</option>
+                        <option value="polar_night">极夜极寒静风</option>
+                        <option value="cold_gale">寒潮强风高发</option>
+                        <option value="polar_day">极昼晴好微风</option>
+                        <option value="cold_wave">低气压寒流</option>
+                      </select>
+                    </label>
+                    <label class="compact-field">风速
+                      <input id="drillScenarioWindInput" class="drill-input-xs" type="number" step="0.5" placeholder="m/s" />
+                    </label>
+                    <label class="compact-field">辐照
+                      <input id="drillScenarioSolarInput" class="drill-input-xs" type="number" step="10" placeholder="W/m²" />
+                    </label>
+                    <label class="compact-field">气温
+                      <input id="drillScenarioTempInput" class="drill-input-xs" type="number" step="1" placeholder="℃" />
+                    </label>
+                    <label class="compact-field">故障
+                      <select id="drillScenarioFaultModeSelect" aria-label="故障注入">
+                        <option value="">无设备故障</option>
+                        <option value="auto_wind">首台风机跳闸</option>
+                        <option value="auto_pv">首台光伏跳闸</option>
+                      </select>
+                    </label>
+                    <button id="drillSaveScenarioBtn" type="button" class="primary compact-action-btn">保存考题</button>
+                    <button id="drillCancelScenarioEditBtn" type="button" class="compact-action-btn" hidden>取消</button>
+                  </div>
+                  <div class="drill-table-wrap">
+                    <table class="drill-table">
+                      <thead>
+                        <tr><th>考题名称</th><th>难度</th><th class="numeric-cell">考核时长(分)</th><th>气象预设</th><th class="numeric-cell">故障数</th><th>操作</th></tr>
+                      </thead>
+                      <tbody id="drillScenariosTableBody"></tbody>
+                    </table>
+                  </div>
+                </section>
+              </div>
+            </div>
+
+            <!-- 页签 3：成绩单与排行 -->
+            <div class="drill-pane" data-drill-pane="reports" hidden>
+              <div class="drill-reports-split">
+                <section class="panel drill-fill-panel drill-reports-left">
+                  <div class="panel-head compact-panel-head">
+                    <h2>演练场次历史</h2>
+                  </div>
+                  <div class="drill-table-wrap">
+                    <table class="drill-table">
+                      <thead>
+                        <tr><th>场次名称</th><th>考题</th><th class="numeric-cell">组数</th><th class="numeric-cell">最高分</th><th>演练状态</th><th class="numeric-cell">开始时间</th><th>操作</th></tr>
+                      </thead>
+                      <tbody id="drillSessionsTableBody"></tbody>
+                    </table>
+                  </div>
+                </section>
+
+                <section class="panel drill-fill-panel drill-reports-right">
+                  <div class="panel-head compact-panel-head">
+                    <h2>分组排行榜与成绩单</h2>
+                    <div class="drill-report-head-actions">
+                      <span id="drillSelectedReportTitle" class="mono-cell">请选择演练场次</span>
+                      <button id="drillExportCsvBtn" type="button" class="compact-action-btn" disabled>导出 CSV</button>
+                      <button id="drillExportHtmlBtn" type="button" class="primary compact-action-btn" disabled>打印成绩单</button>
+                    </div>
+                  </div>
+                  <div class="drill-table-wrap">
+                    <table class="drill-table">
+                      <thead>
+                        <tr>
+                          <th class="drill-col-center">排名</th>
+                          <th>学员小组</th>
+                          <th>绑定模型</th>
+                          <th class="numeric-cell">恢复供电耗时</th>
+                          <th class="numeric-cell">越限次数</th>
+                          <th class="numeric-cell">弃风弃光率</th>
+                          <th class="numeric-cell">耗油量</th>
+                          <th class="numeric-cell">总分与等级</th>
+                          <th>操作</th>
+                        </tr>
+                      </thead>
+                      <tbody id="drillRankTableBody"></tbody>
+                    </table>
+                  </div>
+                </section>
+              </div>
+            </div>
+          </div>
+        </section>
       </main>
         </div>
       </div>
@@ -2149,6 +2382,36 @@
       </div>
     </div>
 
+    <dialog id="drillScoreDetailDialog" class="remote-control-dialog drill-detail-dialog" aria-labelledby="drillDetailTitle">
+      <form method="dialog" class="remote-control-form">
+        <div class="remote-control-head">
+          <div>
+            <h2 id="drillDetailTitle">演练成绩单</h2>
+            <p id="drillDetailSub">—</p>
+          </div>
+          <button id="closeDrillDetailBtn" class="dialog-close-button" type="button" aria-label="关闭成绩单窗口">×</button>
+        </div>
+        <div class="drill-detail-hero">
+          <div>
+            <div style="font-size:12px;color:var(--muted);">总分与等级</div>
+            <strong id="drillDetailGrade" style="font-size:15px;">—</strong>
+          </div>
+          <div id="drillDetailTotalScore" class="drill-detail-score">0.0</div>
+        </div>
+        <div id="drillDetailBreakdown" class="drill-breakdown-grid"></div>
+        <div style="margin-bottom:10px;font-size:12.5px;">
+          <strong>综合评语</strong>：<span id="drillDetailComment">—</span>
+        </div>
+        <div style="font-size:12.5px;">
+          <strong>越限告警明细</strong>
+          <ul id="drillDetailAlerts" class="drill-alerts-list"></ul>
+        </div>
+        <div class="dialog-actions">
+          <button id="confirmDrillDetailBtn" class="primary" type="button">关闭</button>
+        </div>
+      </form>
+    </dialog>
+
     <dialog id="dangerConfirmDialog" class="danger-confirm-dialog" aria-labelledby="dangerConfirmTitle" aria-describedby="dangerConfirmMessage">
       <div class="danger-confirm-card">
         <div class="danger-confirm-head">
@@ -2164,16 +2427,17 @@
       </div>
     </dialog>
     <div id="uiToastContainer" class="ui-toast-container" aria-live="polite" aria-atomic="false"></div>
-    <script defer src="/js/00-i18n.js?v=20261202-manual"></script>
-    <script defer src="/js/01-state-core.js?v=20261202-manual"></script>
-    <script defer src="/js/02-api-models.js?v=20261202-manual"></script>
-    <script defer src="/js/03-diagram-core.js?v=20261202-manual"></script>
-    <script defer src="/js/04-diagram-editor.js?v=20261202-manual"></script>
-    <script defer src="/js/05-curves.js?v=20261202-manual"></script>
-    <script defer src="/js/06-overview-runtime.js?v=20261202-manual"></script>
-    <script defer src="/js/07-measurements-faults.js?v=20261202-manual"></script>
-    <script defer src="/js/08-ux-enhancements.js?v=20261202-manual"></script>
-    <script defer src="/js/09-scada104.js?v=20261202-manual"></script>
-    <script defer src="/js/10-scada-cockpit.js?v=20261202-manual"></script>
+    <script defer src="/js/00-i18n.js?v=20261202-all2"></script>
+    <script defer src="/js/01-state-core.js?v=20261202-all2"></script>
+    <script defer src="/js/02-api-models.js?v=20261202-all2"></script>
+    <script defer src="/js/03-diagram-core.js?v=20261202-all2"></script>
+    <script defer src="/js/04-diagram-editor.js?v=20261202-all2"></script>
+    <script defer src="/js/05-curves.js?v=20261202-all2"></script>
+    <script defer src="/js/06-overview-runtime.js?v=20261202-all2"></script>
+    <script defer src="/js/07-measurements-faults.js?v=20261202-all2"></script>
+    <script defer src="/js/08-ux-enhancements.js?v=20261202-all2"></script>
+    <script defer src="/js/09-scada104.js?v=20261202-all2"></script>
+    <script defer src="/js/10-scada-cockpit.js?v=20261202-all2"></script>
+    <script defer src="/js/11-drills.js?v=20261202-all2"></script>
   </body>
 </html>

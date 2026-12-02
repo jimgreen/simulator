@@ -259,6 +259,7 @@ const SIMULATOR_PAGE_ROUTES = {
   "/logs": "logs",
   "/scada104": "scada104",
   "/simulator104": "scada104",
+  "/drills": "drills",
 };
 
 function normalizePagePath(pathname) {
@@ -400,6 +401,9 @@ function showPage(page, updateHash = true) {
   if (previousPage === "scada104" && target !== "scada104") {
     window.Scada104Module?.setActive(false);
   }
+  if (previousPage === "drills" && target !== "drills") {
+    window.DrillAssessmentModule?.setActive(false);
+  }
   state.activePage = target;
   mountPageSection(target);
   if (target === "model") {
@@ -408,6 +412,9 @@ function showPage(page, updateHash = true) {
   }
   if (target === "scada104") {
     window.Scada104Module?.setActive(true);
+  }
+  if (target === "drills") {
+    window.DrillAssessmentModule?.setActive(true);
   }
   document.querySelectorAll("[data-nav-page]").forEach((button) => {
     button.classList.toggle("is-active", button.dataset.navPage === target);
@@ -418,7 +425,13 @@ function showPage(page, updateHash = true) {
   } else if (location.hash) {
     history.replaceState(null, "", nextPath);
   }
-  requestAnimationFrame(() => {
+  if (state.pageSwitchRaf) {
+    cancelAnimationFrame(state.pageSwitchRaf);
+    state.pageSwitchRaf = null;
+  }
+  state.pageSwitchRaf = requestAnimationFrame(() => {
+    state.pageSwitchRaf = null;
+    if (state.activePage !== target) return;
     renderActiveSimulatorPage(state.snapshot, true);
     if (target === "model" && state.activeModelSubtab === "manual-changes") loadManualDefinitionChanges();
     if (state.snapshot && !hasStaticSnapshotPayload(state.snapshot, staticSnapshotKeysForPage(target))) {
@@ -973,6 +986,7 @@ const STATIC_SNAPSHOT_KEYS = [
 ];
 
 const STATIC_SNAPSHOT_KEYS_BY_PAGE = {
+  "screen": ["files", "source_files", "work_files", "definitions", "settings", "device_parameters"],
   "overview": ["files", "source_files", "work_files", "definitions", "settings", "device_parameters"],
   "model": ["files", "source_files", "work_files", "definitions", "settings", "device_parameters"],
   "diagram": ["files", "source_files", "work_files", "definitions", "settings", "device_parameters", "diagram"],
@@ -984,6 +998,8 @@ const STATIC_SNAPSHOT_KEYS_BY_PAGE = {
   "runtime": ["files", "source_files", "work_files", "definitions", "settings", "device_parameters"],
   "measurements": ["files", "source_files", "work_files", "definitions", "settings", "device_parameters"],
   "logs": [],
+  "scada104": [],
+  "drills": [],
 };
 
 const CACHEABLE_STATIC_KEYS = STATIC_SNAPSHOT_KEYS.filter((key) => key !== "curves");
@@ -1293,7 +1309,8 @@ function applyDeviceRuntimePayload(previous, incoming) {
     const stateRunSparse = completeFrame ? [] : validatedDeviceRuntimeSparseValues(frame, "state_run_stat", stateCount);
 
     const decodedDevices = baseDevices.map((row) => ({ ...row, set_values: { ...(row?.set_values || {}) } }));
-    orderedDeviceRuntimeRows(decodedDevices, "devices").forEach((row, index) => {
+    const orderedDevices = orderedDeviceRuntimeRows(decodedDevices, "devices");
+    orderedDevices.forEach((row, index) => {
       if (completeFrame) {
         row.run_stat = runStats[index];
         row.status = statuses[index];
@@ -1305,7 +1322,6 @@ function applyDeviceRuntimePayload(previous, incoming) {
         : {};
       if (completeFrame && socPresent[index]) row.soc_curr = socValues[index];
     });
-    const orderedDevices = orderedDeviceRuntimeRows(decodedDevices, "devices");
     runSparse.forEach(([index, value]) => { orderedDevices[index].run_stat = value; });
     statusSparse.forEach(([index, value]) => {
       orderedDevices[index].status = value;
@@ -1322,11 +1338,11 @@ function applyDeviceRuntimePayload(previous, incoming) {
         throw new Error("device state signature mismatch");
       }
       decodedStates = baseStates.map((row) => ({ ...row }));
-      orderedDeviceRuntimeRows(decodedStates, "device_states").forEach((row, index) => {
+      const orderedStates = orderedDeviceRuntimeRows(decodedStates, "device_states");
+      orderedStates.forEach((row, index) => {
         if (completeFrame) row.run_stat = stateRunStats[index];
         row.dead_island = Boolean(stateDeadIslands[index]);
       });
-      const orderedStates = orderedDeviceRuntimeRows(decodedStates, "device_states");
       stateRunSparse.forEach(([index, value]) => { orderedStates[index].run_stat = value; });
     }
 
@@ -2179,6 +2195,7 @@ async function openTraineeLinkDialog() {
   if (button) button.disabled = true;
   try {
     const payload = await api("/api/trainee-link", { modelScoped: false });
+    if (dialog.hidden || activeModelInfo().id !== currentModel.id) return;
     input.value = payload.link || input.value;
     modelName.textContent = payload.model_name || payload.model_id || "--";
     setTraineeLinkCopyEnabled(Boolean(input.value));
@@ -2186,6 +2203,7 @@ async function openTraineeLinkDialog() {
     input.focus();
     input.select();
   } catch (error) {
+    if (dialog.hidden || activeModelInfo().id !== currentModel.id) return;
     setTraineeLinkCopyEnabled(Boolean(input.value));
     setTraineeLinkMessage(`已按当前模型生成服务地址，但校验失败：${apiErrorText(error)}`, "error");
   } finally {
@@ -2326,14 +2344,22 @@ async function setActiveModel(modelId, shouldRefresh = true) {
   renderModelSelector();
   if (currentPageName() === "curves") renderCurveEditorLoading("正在加载曲线摘要...");
   renderModelServiceControl();
-  if (activeModelServiceRunning()) {
-    await loadWebRuntimeSettings();
-    if (shouldRefresh) await refresh();
-  } else {
-    $("simState").textContent = "stopped";
-    if (typeof syncClockTriggerSummary === "function") syncClockTriggerSummary("stopped");
-    const solverInfo = $("solverInfo");
-    if (solverInfo) solverInfo.textContent = "模拟服务已停止";
+  const switchEpoch = Number(state.modelSwitchEpoch || 0);
+  try {
+    if (activeModelServiceRunning()) {
+      await loadWebRuntimeSettings();
+      if (Number(state.modelSwitchEpoch || 0) !== switchEpoch || state.activeModelId !== nextId) return;
+      if (shouldRefresh) await refresh();
+    } else {
+      $("simState").textContent = "stopped";
+      if (typeof syncClockTriggerSummary === "function") syncClockTriggerSummary("stopped");
+      const solverInfo = $("solverInfo");
+      if (solverInfo) solverInfo.textContent = "模拟服务已停止";
+    }
+  } finally {
+    if (Number(state.modelSwitchEpoch || 0) === switchEpoch && state.activeModelId === nextId) {
+      restartRefreshScheduler();
+    }
   }
 }
 
@@ -2357,7 +2383,7 @@ async function loadModels({ preserveSelection = true } = {}) {
     const exists = state.models.some((model) => model.id === preferred);
     await setActiveModel(exists ? preferred : state.models[0]?.id || "", false);
   } catch (_error) {
-    state.models = [];
+    // 网络瞬断时保留已有模型列表，避免清空顶栏选择器
     renderModelSelector();
   } finally {
     state.modelsLoaded = true;
@@ -2423,6 +2449,8 @@ async function refreshServiceCatalog(force = false) {
     }
     return state.models;
   } catch (error) {
+    // 失败路径同样更新节流时间戳，防止异常时每秒重试风暴
+    state.serviceCatalogLastLoadedAt = Date.now();
     const msg = String(error?.message || error);
     if (state._lastCatalogError !== msg) {
       state._lastCatalogError = msg;
@@ -2456,6 +2484,7 @@ async function setModelServiceRunning(modelId, shouldRun, { managementAction = f
   renderModelServiceControl();
   renderModelManagementList();
   if (managementAction) setModelManagementMessage(`正在${actionText}模拟服务：${modelName}`);
+  let opFailedMessage = "";
   try {
     const payload = await api(path, {
       method: "POST",
@@ -2468,39 +2497,41 @@ async function setModelServiceRunning(modelId, shouldRun, { managementAction = f
     state.serviceCatalogLastLoadedAt = Date.now();
     renderModelSelector();
     window.Scada104Module?.syncActiveModel?.(state.activeModelId, { refreshNow: currentPageName() === "scada104" });
+    const viewingManualChanges = currentPageName() === "manual-changes"
+      || (currentPageName() === "model" && state.activeModelSubtab === "manual-changes");
     if (targetModelId === state.activeModelId) {
       if (activeModelServiceRunning()) {
         resetWebRuntimeSettingsState();
         await loadWebRuntimeSettings(true);
         await refresh();
-        if (currentPageName() === "manual-changes") loadManualDefinitionChanges();
+        if (viewingManualChanges) loadManualDefinitionChanges();
       } else {
         state.snapshot = null;
         $("simState").textContent = "stopped";
         if (typeof syncClockTriggerSummary === "function") syncClockTriggerSummary("stopped");
         const solverInfo = $("solverInfo");
         if (solverInfo) solverInfo.textContent = "模拟服务已停止";
-        if (currentPageName() === "manual-changes") renderManualDefinitionChanges();
+        if (viewingManualChanges) renderManualDefinitionChanges();
       }
     }
     if (managementAction) setModelManagementMessage(`已${actionText}模拟服务：${modelName}`, "ok");
     else if (typeof showUiToast === "function") showUiToast(`已${actionText}模拟服务：${modelName}`, "ok", 2200);
   } catch (error) {
     await refreshServiceCatalog(true);
-    const message = apiErrorText(error);
-    if (targetModelId === state.activeModelId) {
+    opFailedMessage = apiErrorText(error);
+    if (managementAction) setModelManagementMessage(`${actionText}模拟服务失败：${opFailedMessage}`, "error");
+    if (typeof showUiToast === "function") showUiToast(`${actionText}模拟服务失败：${opFailedMessage}`, "error", 5000);
+  } finally {
+    state.modelServiceOperationActive = false;
+    renderModelServiceControl();
+    if (opFailedMessage && targetModelId === state.activeModelId) {
       const stateElement = $("modelServiceState");
       if (stateElement) {
         stateElement.textContent = "操作失败";
         stateElement.dataset.state = "failed";
-        stateElement.title = message;
+        stateElement.title = opFailedMessage;
       }
     }
-    if (managementAction) setModelManagementMessage(`${actionText}模拟服务失败：${message}`, "error");
-    if (typeof showUiToast === "function") showUiToast(`${actionText}模拟服务失败：${message}`, "error", 5000);
-  } finally {
-    state.modelServiceOperationActive = false;
-    renderModelServiceControl();
     renderModelManagementList();
   }
 }

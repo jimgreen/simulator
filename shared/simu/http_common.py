@@ -47,6 +47,8 @@ HIGH_FREQUENCY_POLL_GET_PATHS = frozenset(
         "/api/simulator104/status",
         "/api/simulator104/points",
         "/api/simulator104/logs",
+        "/api/drills/overview",
+        "/api/trainee/drills/status",
     }
 )
 
@@ -57,7 +59,11 @@ def should_demote_access_log(method: str, request_path: str, status_code: Any) -
         code = int(status_code)
     except (TypeError, ValueError):
         return False
-    if str(method or "").upper() != "GET":
+    m = str(method or "").upper()
+    path = urlparse(str(request_path or "")).path
+    if m == "POST" and path == "/api/drills/trainee/checkin" and code == 200:
+        return True
+    if m != "GET":
         return False
     if code == 304:
         return True

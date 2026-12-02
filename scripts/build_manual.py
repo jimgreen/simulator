@@ -316,6 +316,12 @@ def build_manual_html() -> str:
         "教员端 · IEC 104 联动",
         "每个模型固定绑定 1 个 RTU 和 1 条 104 通道，页面分四栏管进程启停、站通道参数、四遥点表和通信报文日志。",
     )
+    fig_sim_11 = figure_block(
+        "sim_11_drills",
+        "图 5-11",
+        "教员端 · 演练考核（多学员分组演练、双端联调与自动打分）",
+        "教员在「演练监控与开考 / 分组与考题 / 成绩单与排行」三块页签里配置考题与学员小组（支持 5 套极地工况预设与一键克隆隔离模型），开考后实时监控各组「学员联调」状态（在线 · 闭环/指令数）与四项核心指标，并在顶栏挂出跨页速览胶囊，收卷后自动排名并导出 CSV 或可打印 HTML 成绩单。",
+    )
 
     fig_trn_01 = figure_block(
         "trn_01_screen",
@@ -377,9 +383,15 @@ def build_manual_html() -> str:
         "学员端 · 运行日志",
         "记录每次数据接收、模型初始化、手动指令和新能源自动控制的计算与回执情况。",
     )
+    fig_trn_11 = figure_block(
+        "trn_11_drills",
+        "图 6-11",
+        "学员端 · 演练考核（自动发现、一键接入与闭环上报）",
+        "自动发现教员端开考场次并在顶栏点亮状态胶囊；选中所属小组即可一键完成模型初始化与实时接收，支持快捷跳入大屏、接线图、控制指令与新能源闭环控制，实时查看本组四项考核进度、同场排名与成绩单详情弹窗。",
+    )
 
     return f"""<!doctype html>
-<html lang="zh-CN" data-reading-theme="light">
+<html lang="zh-CN" data-reading-theme="light" data-layout="a4">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -632,6 +644,42 @@ def build_manual_html() -> str:
       display: flex;
       flex-direction: column;
       gap: 24px;
+    }}
+
+    /* 默认 A4 纸张居中排版（所见即所得，对应 ISO 216 210mm × 297mm） */
+    html[data-layout="a4"] .manual-layout {{
+      max-width: 1220px;
+      grid-template-columns: 264px minmax(0, 1fr);
+    }}
+    html[data-layout="a4"] .manual-content {{
+      width: min(100%, 210mm);
+      margin: 0 auto;
+      gap: 20px;
+    }}
+    html[data-layout="a4"] .cover-card {{
+      padding: 16mm 15mm;
+      border-radius: 6px;
+      border: 1px solid var(--line-strong);
+      box-shadow: 0 14px 36px -14px rgba(15, 23, 42, 0.22);
+    }}
+    html[data-layout="a4"] .chapter-card {{
+      padding: 13mm 15mm;
+      border-radius: 6px;
+      border: 1px solid var(--line-strong);
+      box-shadow: 0 10px 28px -14px rgba(15, 23, 42, 0.16);
+    }}
+    html[data-layout="a4"] .cover-card h1 {{
+      font-size: 26px;
+    }}
+    html[data-layout="a4"] .meta-grid {{
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }}
+    .cover-print-footer {{
+      display: none;
+    }}
+    .print-toc-page {{
+      display: none;
     }}
 
     /* 封面区 */
@@ -1007,17 +1055,50 @@ def build_manual_html() -> str:
       .toc-search {{ display: none; }}
     }}
 
-    /* 印刷与 PDF 渲染排版 */
+    /* 标准 A4（210mm × 297mm）印刷与 PDF 渲染排版 */
     @page {{
       size: A4 portrait;
-      margin: 14mm 13mm 15mm 13mm;
+      margin: 16mm 14mm 17mm 14mm;
+      @top-left {{
+        content: "极地微电网仿真与智能调控系统 · 软件说明书";
+        font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+        font-size: 8pt;
+        color: #64748b;
+        border-bottom: 0.5pt solid #cbd5e1;
+        padding-bottom: 3pt;
+        margin-bottom: 4pt;
+      }}
+      @top-right {{
+        content: "V2.7 · A4 印刷版";
+        font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+        font-size: 8pt;
+        color: #64748b;
+        border-bottom: 0.5pt solid #cbd5e1;
+        padding-bottom: 3pt;
+        margin-bottom: 4pt;
+      }}
+      @bottom-center {{
+        content: "第 " counter(page) " 页 / 共 " counter(pages) " 页";
+        font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+        font-size: 8.2pt;
+        color: #64748b;
+        border-top: 0.5pt solid #e2e8f0;
+        padding-top: 3pt;
+      }}
+    }}
+    @page :first {{
+      margin: 14mm;
+      @top-left {{ content: none; border: none; }}
+      @top-right {{ content: none; border: none; }}
+      @bottom-center {{ content: none; border: none; }}
     }}
     @media print {{
       html, body {{
+        width: auto !important;
         background: #ffffff !important;
         color: #0f172a !important;
-        font-size: 10.5pt !important;
-        line-height: 1.58 !important;
+        font-size: 9.8pt !important;
+        line-height: 1.56 !important;
         -webkit-print-color-adjust: exact !important;
         print-color-adjust: exact !important;
       }}
@@ -1027,45 +1108,199 @@ def build_manual_html() -> str:
       .lightbox {{
         display: none !important;
       }}
-      .manual-layout {{
+      .manual-layout,
+      html[data-layout="a4"] .manual-layout {{
         display: block !important;
         max-width: none !important;
         padding: 0 !important;
         margin: 0 !important;
       }}
-      .manual-content {{ display: block !important; }}
-      .cover-card {{
+      .manual-content,
+      html[data-layout="a4"] .manual-content {{
+        display: block !important;
+        width: auto !important;
+        max-width: none !important;
+        margin: 0 !important;
+      }}
+      .cover-card,
+      html[data-layout="a4"] .cover-card {{
+        display: flex !important;
+        flex-direction: column !important;
+        justify-content: space-between !important;
+        min-height: 262mm !important;
         box-shadow: none !important;
-        border: 1.5px solid #cbd5e1 !important;
-        padding: 22px 24px !important;
-        margin-bottom: 16px !important;
+        border: 1.2pt solid #cbd5e1 !important;
+        border-radius: 6pt !important;
+        padding: 18mm 14mm 14mm !important;
+        margin: 0 !important;
         page-break-after: always;
         break-after: page;
       }}
-      .chapter-card {{
+      .cover-card h1,
+      html[data-layout="a4"] .cover-card h1 {{
+        font-size: 24pt !important;
+        margin: 10mm 0 6mm !important;
+        line-height: 1.3 !important;
+      }}
+      .cover-subtitle {{
+        font-size: 11pt !important;
+        line-height: 1.72 !important;
+        margin-bottom: 10mm !important;
+      }}
+      .meta-grid,
+      html[data-layout="a4"] .meta-grid {{
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+        gap: 4mm !important;
+        margin-bottom: 8mm !important;
+      }}
+      .meta-box {{
+        padding: 3.5mm 4mm !important;
+      }}
+      .cover-print-footer {{
+        display: flex !important;
+        justify-content: space-between !important;
+        align-items: center !important;
+        padding-top: 5mm !important;
+        border-top: 0.75pt solid #cbd5e1 !important;
+        font-size: 8.6pt !important;
+        color: #475569 !important;
+      }}
+      .print-toc-page {{
+        display: block !important;
+        page-break-after: always;
+        break-after: page;
+      }}
+      .print-toc-title {{
+        margin: 0 0 5mm !important;
+        padding-bottom: 2.5mm !important;
+        border-bottom: 1.5pt solid #0284c7 !important;
+        font-size: 16pt !important;
+        color: #0f172a !important;
+        letter-spacing: 0.04em;
+      }}
+      .print-toc-grid {{
+        columns: 2;
+        column-gap: 8mm;
+      }}
+      .print-toc-group {{
+        break-inside: avoid;
+        page-break-inside: avoid;
+        margin-bottom: 3.6mm;
+      }}
+      .print-toc-ch {{
+        font-size: 9.6pt;
+        font-weight: 700;
+        color: #0f172a;
+        padding: 1.2mm 0;
+        border-bottom: 0.5pt dashed #cbd5e1;
+        margin-bottom: 1mm;
+      }}
+      .print-toc-group ul {{
+        list-style: none;
+        margin: 0;
+        padding: 0 0 0 3mm;
+      }}
+      .print-toc-group li {{
+        font-size: 8.4pt;
+        line-height: 1.48;
+        color: #334155;
+      }}
+      .chapter-card,
+      html[data-layout="a4"] .chapter-card {{
         box-shadow: none !important;
         border: 0 !important;
+        border-radius: 0 !important;
         padding: 0 !important;
-        margin: 0 0 18px 0 !important;
+        margin: 0 0 6mm 0 !important;
         background: transparent !important;
         page-break-before: always;
         break-before: page;
       }}
-      .chapter-card:first-of-type {{
-        page-break-before: auto;
-        break-before: auto;
+      #ch1 {{
+        page-break-before: auto !important;
+        break-before: auto !important;
+      }}
+      .chapter-card h2 {{
+        font-size: 14.5pt !important;
+        margin: 0 0 4mm !important;
+        padding-bottom: 2mm !important;
+      }}
+      .chapter-card h3 {{
+        font-size: 11.4pt !important;
+        margin: 5mm 0 2.4mm !important;
+      }}
+      .chapter-card h4 {{
+        font-size: 10pt !important;
+        margin: 3.5mm 0 1.6mm !important;
       }}
       h2, h3, h4 {{
         page-break-after: avoid;
         break-after: avoid;
       }}
-      .manual-figure, .tutorial-box, .callout, .table-wrap, pre, .feature-card {{
+      p, li {{
+        orphans: 3;
+        widows: 3;
+      }}
+      .manual-figure, .tutorial-box, .callout, .feature-card, pre {{
         page-break-inside: avoid !important;
         break-inside: avoid !important;
       }}
+      .manual-figure {{
+        margin: 3.5mm 0 4.5mm !important;
+        padding: 2.5mm !important;
+      }}
       .manual-shot {{
-        max-height: 148mm;
-        object-fit: contain;
+        display: block;
+        width: auto !important;
+        max-width: 100% !important;
+        max-height: 108mm !important;
+        margin: 0 auto !important;
+        object-fit: contain !important;
+      }}
+      .manual-figure figcaption {{
+        font-size: 8.4pt !important;
+        padding: 2mm 1mm 0.5mm !important;
+      }}
+      .table-wrap {{
+        overflow: visible !important;
+        margin: 3mm 0 4.5mm !important;
+        border-radius: 4pt !important;
+      }}
+      table {{
+        width: 100% !important;
+        font-size: 8.6pt !important;
+        border-collapse: collapse !important;
+      }}
+      thead {{
+        display: table-header-group !important;
+      }}
+      tr {{
+        page-break-inside: avoid !important;
+        break-inside: avoid !important;
+      }}
+      th, td {{
+        padding: 1.8mm 2.2mm !important;
+        overflow-wrap: anywhere !important;
+        word-break: break-word !important;
+      }}
+      pre {{
+        white-space: pre-wrap !important;
+        overflow-wrap: anywhere !important;
+        word-break: break-word !important;
+        font-size: 8.2pt !important;
+        padding: 2.8mm 3.5mm !important;
+      }}
+      code {{
+        overflow-wrap: anywhere !important;
+        word-break: break-word !important;
+        font-size: 8.4pt !important;
+      }}
+      .feature-grid {{
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+        gap: 3mm !important;
+      }}
+      .feature-card, .tutorial-box, .callout {{
+        padding: 3mm 3.5mm !important;
       }}
       a {{ color: #0369a1 !important; text-decoration: none !important; }}
     }}
@@ -1082,14 +1317,19 @@ def build_manual_html() -> str:
     </div>
     <div class="topbar-actions">
       <input id="tocSearchInput" class="toc-search" type="search" placeholder="搜章节或功能名..." aria-label="筛选目录章节" />
+      <button id="layoutModeToggle" class="top-btn" type="button" title="切换标准 A4 纸张版心与宽屏阅读模式">A4 纸张</button>
       <button id="readingThemeToggle" class="top-btn" type="button" title="切换浅色/深色阅读模式">浅/深色</button>
+      <button id="printManualBtn" class="top-btn" type="button" title="直接按标准 A4（210×297mm）排版打印">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+        <span>打印 A4</span>
+      </button>
       <a id="downloadHtmlBtn" class="top-btn" href="/manual/download/html" download="极地微电网仿真与智能调控系统-软件说明书.html">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         <span>下载 HTML</span>
       </a>
-      <a id="downloadPdfBtn" class="top-btn is-primary" href="/manual/download/pdf" download="极地微电网仿真与智能调控系统-软件说明书.pdf">
+      <a id="downloadPdfBtn" class="top-btn is-primary" href="/manual/download/pdf" download="极地微电网仿真与智能调控系统-软件说明书-A4打印版.pdf">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M12 18v-6M9 15l3 3 3-3"/></svg>
-        <span>下载 PDF</span>
+        <span>下载 A4 PDF</span>
       </a>
     </div>
   </header>
@@ -1118,7 +1358,7 @@ def build_manual_html() -> str:
         <li><a class="toc-l2" href="#sec4-2">4.2 左侧导航栏的 6 个顺手功能</a></li>
         <li><a class="toc-l2" href="#sec4-3">4.3 皮肤、语言与 Ctrl+K 快捷搜索</a></li>
 
-        <li><a class="toc-l1" href="#ch5">第 5 章 教员端（模拟台）10 项功能详解</a></li>
+        <li><a class="toc-l1" href="#ch5">第 5 章 教员端（模拟台）11 项功能详解</a></li>
         <li><a class="toc-l2" href="#sec5-1">5.1 大屏主画面与天气工况注入</a></li>
         <li><a class="toc-l2" href="#sec5-2">5.2 能流总览</a></li>
         <li><a class="toc-l2" href="#sec5-3">5.3 电网模型与多模型管理</a></li>
@@ -1129,8 +1369,9 @@ def build_manual_html() -> str:
         <li><a class="toc-l2" href="#sec5-8">5.8 实时量测与历史曲线</a></li>
         <li><a class="toc-l2" href="#sec5-9">5.9 运行日志</a></li>
         <li><a class="toc-l2" href="#sec5-10">5.10 IEC 104 联动</a></li>
+        <li><a class="toc-l2" href="#sec5-11">5.11 演练考核（分组演练与自动打分）</a></li>
 
-        <li><a class="toc-l1" href="#ch6">第 6 章 学员端（调控台）10 项功能详解</a></li>
+        <li><a class="toc-l1" href="#ch6">第 6 章 学员端（调控台）11 项功能详解</a></li>
         <li><a class="toc-l2" href="#sec6-1">6.1 大屏主画面与联调诊断</a></li>
         <li><a class="toc-l2" href="#sec6-2">6.2 能流总览</a></li>
         <li><a class="toc-l2" href="#sec6-3">6.3 电网模型与模型初始化</a></li>
@@ -1141,8 +1382,9 @@ def build_manual_html() -> str:
         <li><a class="toc-l2" href="#sec6-8">6.8 新能源控制（重点功能）</a></li>
         <li><a class="toc-l2" href="#sec6-9">6.9 参数配置</a></li>
         <li><a class="toc-l2" href="#sec6-10">6.10 运行日志</a></li>
+        <li><a class="toc-l2" href="#sec6-11">6.11 演练考核（自动发现与双端联调）</a></li>
 
-        <li><a class="toc-l1" href="#ch7">第 7 章 8 个手把手实操示例</a></li>
+        <li><a class="toc-l1" href="#ch7">第 7 章 9 个手把手实操示例</a></li>
         <li><a class="toc-l2" href="#tut1">示例 1：起教员端并跑通日仿真</a></li>
         <li><a class="toc-l2" href="#tut2">示例 2：学员端拉模型并连上教员端</a></li>
         <li><a class="toc-l2" href="#tut3">示例 3：给系统来一场暴风雪和极夜</a></li>
@@ -1151,6 +1393,7 @@ def build_manual_html() -> str:
         <li><a class="toc-l2" href="#tut6">示例 6：手动设故障、发遥调并看曲线跟踪</a></li>
         <li><a class="toc-l2" href="#tut7">示例 7：克隆模型改参数、回退与打包导出</a></li>
         <li><a class="toc-l2" href="#tut8">示例 8：开 104 通道对接外部 SCADA 主站</a></li>
+        <li><a class="toc-l2" href="#tut9">示例 9：组织多学员分组演练并自动打分</a></li>
 
         <li><a class="toc-l1" href="#ch8">第 8 章 常见问题排查与速查表</a></li>
         <li><a class="toc-l2" href="#sec8-1">8.1 遇到问题怎么查（FAQ）</a></li>
@@ -1165,23 +1408,130 @@ def build_manual_html() -> str:
     </aside>
 
     <main class="manual-content">
-      <!-- 封面 -->
+      <!-- 封面（A4 独立第 1 页） -->
       <section class="cover-card">
-        <span class="cover-kicker">软件说明书与实操教程 · V2.6</span>
-        <h1>极地微电网仿真与智能调控系统<br/>使用说明书</h1>
-        <p class="cover-subtitle">
-          面向南极秦岭站等极地孤岛微电网编写。本书把教员端（模拟台）和学员端（调控台）的每一个页面、每一个关键按钮、怎么配置启动、怎么联调以及 8 个常见演练案例都讲明白，配了 21 张真实运行截图，照着就能上手。
-        </p>
-        <div class="meta-grid">
-          <div class="meta-box"><span>教员端默认网址</span><strong>http://127.0.0.1:18710/</strong></div>
-          <div class="meta-box"><span>学员端默认网址</span><strong>http://127.0.0.1:18720/</strong></div>
-          <div class="meta-box"><span>运行环境</span><strong>Python 3.11+ / Chrome / Edge</strong></div>
-          <div class="meta-box"><span>更新日期</span><strong>{build_date}</strong></div>
+        <div class="cover-main">
+          <span class="cover-kicker">软件说明书与实操教程 · V2.8 · A4 标准印刷版</span>
+          <h1>极地微电网仿真与智能调控系统<br/>使用说明书</h1>
+          <p class="cover-subtitle">
+            面向南极秦岭站等极地孤岛微电网编写。本书把教员端（模拟台）和学员端（调控台）的每一个页面、每一个关键按钮、怎么配置启动、怎么双端联调、怎么组织多学员分组演练与自动打分以及 9 个常见实操案例都讲明白，配了 23 张真实运行截图，照着就能上手。正文与下载 PDF 均按标准 A4 纵向（210mm × 297mm）版心排版，支持直接双面打印装订。
+          </p>
+          <div class="meta-grid">
+            <div class="meta-box"><span>教员端默认网址</span><strong>http://127.0.0.1:18710/</strong></div>
+            <div class="meta-box"><span>学员端默认网址</span><strong>http://127.0.0.1:18720/</strong></div>
+            <div class="meta-box"><span>运行环境</span><strong>Python 3.11+ / Chrome / Edge</strong></div>
+            <div class="meta-box"><span>版式与更新日期</span><strong>A4 纵向（210×297mm）· {build_date}</strong></div>
+          </div>
+          <div class="cover-downloads">
+            <a class="top-btn is-primary" href="/manual/download/pdf" download="极地微电网仿真与智能调控系统-软件说明书-A4打印版.pdf">下载 A4 PDF 版（适合直接打印装订）</a>
+            <a class="top-btn" href="/manual/download/html" download="极地微电网仿真与智能调控系统-软件说明书.html">下载 HTML 版（单文件离线可看）</a>
+            <a class="top-btn" href="#ch7">直接看 9 个实操示例</a>
+          </div>
         </div>
-        <div class="cover-downloads">
-          <a class="top-btn is-primary" href="/manual/download/pdf" download="极地微电网仿真与智能调控系统-软件说明书.pdf">下载 PDF 版（适合打印存档）</a>
-          <a class="top-btn" href="/manual/download/html" download="极地微电网仿真与智能调控系统-软件说明书.html">下载 HTML 版（单文件离线可看）</a>
-          <a class="top-btn" href="#ch7">直接看 8 个实操示例</a>
+        <div class="cover-print-footer">
+          <span>极地微电网仿真与智能调控系统 · 软件说明书（V2.8）</span>
+          <span>印制规格：ISO 216 A4（210mm × 297mm）· 含 23 张实机截图与 9 个实操示例</span>
+        </div>
+      </section>
+
+      <!-- 纸质印刷/PDF 专用独立目录页（屏幕端隐藏，打印时固定作为第 2 页） -->
+      <section class="print-toc-page" aria-label="印刷版目录">
+        <h2 class="print-toc-title">目 录</h2>
+        <div class="print-toc-grid">
+          <div class="print-toc-group">
+            <div class="print-toc-ch">第 1 章 项目背景、设计目的与产品特征</div>
+            <ul>
+              <li>1.1 项目背景</li>
+              <li>1.2 设计目的</li>
+              <li>1.3 产品特征</li>
+            </ul>
+          </div>
+          <div class="print-toc-group">
+            <div class="print-toc-ch">第 2 章 系统架构与工作原理</div>
+            <ul>
+              <li>2.1 教员端与学员端怎么分工</li>
+              <li>2.2 整体架构与数据流向</li>
+              <li>2.3 仿真里都算了哪些物理过程</li>
+            </ul>
+          </div>
+          <div class="print-toc-group">
+            <div class="print-toc-ch">第 3 章 安装部署与启动</div>
+            <ul>
+              <li>3.1 电脑环境与文件夹说明</li>
+              <li>3.2 startup.json 怎么配</li>
+              <li>3.3 启动命令与自检</li>
+            </ul>
+          </div>
+          <div class="print-toc-group">
+            <div class="print-toc-ch">第 4 章 界面布局与常用操作</div>
+            <ul>
+              <li>4.1 顶部工具栏按钮说明</li>
+              <li>4.2 左侧导航栏的 6 个顺手功能</li>
+              <li>4.3 皮肤、语言与 Ctrl+K 快捷搜索</li>
+            </ul>
+          </div>
+          <div class="print-toc-group">
+            <div class="print-toc-ch">第 5 章 教员端（模拟台 :18710）11 项功能详解</div>
+            <ul>
+              <li>5.1 大屏主画面与天气工况注入</li>
+              <li>5.2 能流总览</li>
+              <li>5.3 电网模型与多模型管理</li>
+              <li>5.4 一次接线图</li>
+              <li>5.5 曲线设置（5 种时间尺度）</li>
+              <li>5.6 参数配置与改参记录</li>
+              <li>5.7 控制指令、故障注入与预设模式</li>
+              <li>5.8 实时量测与历史曲线</li>
+              <li>5.9 运行日志</li>
+              <li>5.10 IEC 104 联动</li>
+              <li>5.11 演练考核（多学员分组演练与自动打分）</li>
+            </ul>
+          </div>
+          <div class="print-toc-group">
+            <div class="print-toc-ch">第 6 章 学员端（调控台 :18720）11 项功能详解</div>
+            <ul>
+              <li>6.1 大屏主画面与联调诊断</li>
+              <li>6.2 能流总览</li>
+              <li>6.3 电网模型与模型初始化</li>
+              <li>6.4 接线图</li>
+              <li>6.5 曲线显示（只读）</li>
+              <li>6.6 实时量测</li>
+              <li>6.7 控制指令与回执曲线</li>
+              <li>6.8 新能源控制（重点功能）</li>
+              <li>6.9 参数配置</li>
+              <li>6.10 运行日志</li>
+              <li>6.11 演练考核（自动发现与双端联调）</li>
+            </ul>
+          </div>
+          <div class="print-toc-group">
+            <div class="print-toc-ch">第 7 章 9 个手把手实操示例</div>
+            <ul>
+              <li>示例 1：起教员端并跑通日仿真</li>
+              <li>示例 2：学员端拉模型并连上教员端</li>
+              <li>示例 3：给系统来一场暴风雪和极夜</li>
+              <li>示例 4：新能源控制先开环试算再切闭环</li>
+              <li>示例 5：大风天制氢存起来、无风天烧氢顶负荷</li>
+              <li>示例 6：手动设故障、发遥调并看曲线跟踪</li>
+              <li>示例 7：克隆模型改参数、回退与打包导出</li>
+              <li>示例 8：开 104 通道对接外部 SCADA 主站</li>
+              <li>示例 9：组织多学员分组演练并自动打分</li>
+            </ul>
+          </div>
+          <div class="print-toc-group">
+            <div class="print-toc-ch">第 8 章 常见问题排查与速查表</div>
+            <ul>
+              <li>8.1 遇到问题怎么查（FAQ）</li>
+              <li>8.2 常用 HTTP 接口速查</li>
+              <li>8.3 常用键盘快捷键</li>
+            </ul>
+          </div>
+          <div class="print-toc-group">
+            <div class="print-toc-ch">第 9 章 项目总结</div>
+            <ul>
+              <li>9.1 目前已经做成了什么</li>
+              <li>9.2 给不同角色的一线使用建议</li>
+              <li>9.3 下一步可以继续打磨的方向</li>
+            </ul>
+          </div>
         </div>
       </section>
 
@@ -1409,9 +1759,9 @@ python -X utf8 trainee/run.py</code></pre>
         </ul>
       </article>
 
-      <!-- 第 5 章：教员端 10 项功能详解 -->
+      <!-- 第 5 章：教员端 11 项功能详解 -->
       <article id="ch5" class="chapter-card">
-        <h2><span class="chapter-num">CH 05</span>教员端（模拟台 :18710）10 项功能详解</h2>
+        <h2><span class="chapter-num">CH 05</span>教员端（模拟台 :18710）11 项功能详解</h2>
 
         <h3 id="sec5-1">5.1 大屏主画面与天气工况注入</h3>
         <p>
@@ -1520,11 +1870,23 @@ python -X utf8 trainee/run.py</code></pre>
           <li><strong>改四遥不破坏通道</strong>：模型里增删测点时，原来的 RTU 和通道配置不动，只增量更新四遥点表并清理废弃点，保住已有测点的点号。</li>
           <li><strong>四个页签各管一摊</strong>：「服务与进程」负责启停通道和看谁连进来了；「站与通道配置」改 IP、端口和公共地址；「四遥点表」查 YC/YX/YK/YT 地址、临时停用单点或导出 E 文件；「通信日志」盯总召和收发报文。</li>
         </ul>
+
+        <h3 id="sec5-11">5.11 演练考核（多学员分组演练、双端联调与自动打分）</h3>
+        <p>
+          <strong>干什么用：</strong>把教员端变成一台自动监考台和阅卷机。教员选好故障考题、把学员分成若干演练小组并同步开考，系统全程盯着每一组的运行快照和学员端报到心跳，自动算出恢复供电耗时、越限次数、弃风弃光率和耗油量，考完直接给出排名和百分制成绩单。
+        </p>
+        {fig_sim_11}
+        <ul>
+          <li><strong>三块页签分工明确</strong>：「演练监控与开考」负责选考题、设时长、全选/勾选参演小组、一键开考、手动触发采样或经高危确认后收卷评分，并实时刷新每组的「学员联调」状态（绿色 <code>在线 · 闭环</code> / <code>在线 · 开环</code> / <code>在线 · 接收中</code> 与累计指令数）及四项考核指标；「分组与考题」在宽屏下采用左右双栏并排，左侧维护学员小组与绑定模型（支持一键克隆独立隔离模型与复制连接地址），右侧维护 5 套内置极地考题及自定义考题，内置<strong>暴风雪低照 / 极夜无风 / 常规大风 / 极昼强风高照 / 低温晴朗</strong> 5 档南极工况预设下拉一键填参，点击「编辑」亮起行高亮与编辑徽标；「成绩单与排行」汇总历次考场归档，点击任意小组可弹出四项得分明细与告警列表，支持导出 <strong>CSV 成绩表</strong> 或直接打开 <strong>A4 可打印 HTML 成绩单</strong>。</li>
+          <li><strong>跨页顶栏速览与原地切组巡视</strong>：只要场次在考，顶部模型胶囊旁会自动亮起绿色 <code>演练中 · 在线数 · 剩余时长</code> 胶囊、侧栏「演练考核」亮起绿色呼吸点；教员切到大屏或一次接线图查看某组时，把鼠标悬停或点开顶栏演练胶囊即可展开速览浮层，直接原地切换巡视其他小组的模型，不用反复切回演练页。</li>
+          <li><strong>并发安全开考与无损收卷</strong>：开考时后台并发拉起未运行的模型子服务、按权威曲线网格安全注入极端天气与设备故障（保留教员原有手工故障）；正在演练的模型禁止误删；到时自动收卷或由教员经高危确认框收卷后，只精准清理本场考题注入的故障。</li>
+          <li><strong>四项量化自动评分（百分制）</strong>：默认按<strong>恢复供电耗时（30 分，支持多次失电累加）</strong>、<strong>越限次数（25 分，自动过滤普通遥控拒绝噪点）</strong>、<strong>弃风弃光率（25 分）</strong>和<strong>耗油量（20 分）</strong>四项分别按阈值扣分并折算等级（A/B/C/D），界面支持中/英/俄三语与全 14 套深浅主题无缝切换。</li>
+        </ul>
       </article>
 
-      <!-- 第 6 章：学员端 10 项功能详解 -->
+      <!-- 第 6 章：学员端 11 项功能详解 -->
       <article id="ch6" class="chapter-card">
-        <h2><span class="chapter-num">CH 06</span>学员端（调控台 :18720）10 项功能详解</h2>
+        <h2><span class="chapter-num">CH 06</span>学员端（调控台 :18720）11 项功能详解</h2>
 
         <h3 id="sec6-1">6.1 大屏主画面与联调诊断</h3>
         <p>
@@ -1608,12 +1970,24 @@ python -X utf8 trainee/run.py</code></pre>
           <strong>干什么用：</strong>按时间倒序记下学员端每一次数据接收、模型初始化、手工下发、教员回执和自动调控动作，方便事后复盘。
         </p>
         {fig_trn_10}
+
+        <h3 id="sec6-11">6.11 演练考核（自动发现、一键接入与双端实时联调）</h3>
+        <p>
+          <strong>干什么用：</strong>学员端的“考场大厅与实时成绩看板”。只要教员端一开考，学员端不管停在哪个页面都会自动收到通知并点亮顶栏胶囊，不用手工去查端口号或填复杂连接参数，选中自己的小组点一下即可连上对应教员模型直接投入应急处置。
+        </p>
+        {fig_trn_11}
+        <ul>
+          <li><strong>自动发现与一键接入演练</strong>：默认监听同机或局域网教员台地址（输入框自带历史地址下拉联想，且后台做了本机/内网白名单安全校验防非法地址）。发现教员开考后，顶栏模型胶囊旁会亮起琥珀色「待接入」提示、侧栏「演练考核」亮起橙色角标；进入本页选好所属小组点<strong>「一键接入演练」</strong>，后台自动完成连接预检、拉取并对齐教员模型初始化、启动实时接收，并在接入异常时自动回滚保住原有会话；接入成功后顶栏切换为绿色 <code>演练中 · 当前得分 · 剩余时长</code> 胶囊。</li>
+          <li><strong>调控页快捷联动与闭环实时上报</strong>：页面顶部提供「大屏主画面 / 接线图 / 控制指令 / 新能源控制」四个快捷入口，当在「新能源控制」开启实时闭环控制后，「新能源控制」按钮上的状态圆点自动亮绿、徽标切为<code>已联调 · 新能源闭环</code>，同时学员端后台线程会异步把接收态、开/闭环模式和指令计数实时上报给教员台。</li>
+          <li><strong>零切页跨页速览浮层</strong>：学员在大屏、接线图或新能源控制页专心调参时，无需切回「演练考核」，只需悬停或点开顶栏绿色演练胶囊，即可在速览浮层里随时一眼扫完当前考题气象/故障与本组四项考核得分。</li>
+          <li><strong>实时四维进度条、详情弹窗与成绩单导出</strong>：页面上半部实时展示本组四项考核维度（恢复供电耗时、越限次数、弃风弃光率、耗油量）的彩色进度条与综合评定；下半部展示同场所有小组实时排名与历次场次切换，点任意小组「详情」弹出完整得分卡片与告警记录，并可直接导出 <strong>CSV</strong> 或打开 <strong>可打印 HTML 成绩单</strong> 留存复盘。</li>
+        </ul>
       </article>
 
-      <!-- 第 7 章：8 个手把手实操示例 -->
+      <!-- 第 7 章：9 个手把手实操示例 -->
       <article id="ch7" class="chapter-card">
-        <h2><span class="chapter-num">CH 07</span>8 个手把手实操示例</h2>
-        <p>光看功能说明不如亲手操作一遍。下面按从易到难排了 8 个真实演练示例，照着步骤一步步点就行。</p>
+        <h2><span class="chapter-num">CH 07</span>9 个手把手实操示例</h2>
+        <p>光看功能说明不如亲手操作一遍。下面按从易到难排了 9 个真实演练示例，照着步骤一步步点就行。</p>
 
         <div id="tut1" class="tutorial-box">
           <div class="tutorial-head">
@@ -1759,6 +2133,25 @@ python -X utf8 trainee/run.py</code></pre>
             <strong>做到什么算成功：</strong>外部 104 工具总召能拿到全站遥测和遥信；外部发过来的遥控/遥调会转进对应仿真模型执行，并在下一步通过遥测变化回报给主站。
           </div>
         </div>
+
+        <div id="tut9" class="tutorial-box">
+          <div class="tutorial-head">
+            <h3 class="tutorial-title" style="margin:0;border:0;padding:0;">示例 9：教员端与学员端双端联动分组演练、自动打分并导出成绩单</h3>
+            <span class="tutorial-tag">双端联调考核 · 6 分钟</span>
+          </div>
+          <div class="tutorial-meta"><strong>目标：</strong>教员用一套故障考题同时考多个学员小组，学员端自动发现并一键接入投入闭环/手动调控，教员台实时监测在线闭环状态与四项指标，收卷后自动排名并导出成绩单存档。</div>
+          <ol class="step-list">
+            <li>在教员端左侧点<strong>「运行控制 → 演练考核」</strong>（对应图 5-11），切到<strong>「分组与考题」</strong>：左侧确认或新建参演小组（需多组互不干扰时可一键克隆独立隔离模型），右侧选择内置考题或套用「工况预设」快速自定义极端气象与故障考题。</li>
+            <li>切回<strong>「演练监控与开考」</strong>，选好考题、设好考核时长并勾选参演小组（支持全选/清空），点击<strong>「一键开考」</strong>；后台并发拉起模型子服务、按曲线网格安全注入极端天气与设备故障并开始计时采样，顶栏亮起绿色 <code>演练中</code> 胶囊。</li>
+            <li>各组学员打开学员端（<code>:18720</code>）看到顶栏琥珀色「待接入」提醒后进入<strong>「运行控制 → 演练考核」</strong>（对应图 6-11），选中自己所属小组点<strong>「一键接入演练」</strong>，系统自动完成模型初始化与实时接收，顶栏切换为绿色运行态胶囊。</li>
+            <li>学员点击演练页快捷按钮跳到<strong>「接线图 / 控制指令 / 新能源控制」</strong>开展应急处置（例如切闭环并点击「启动实时控制」自动稳压降弃电、压低柴发油耗）；教员端监控表的「学员联调」列随即实时亮起绿色<strong><code>在线 · 闭环</code></strong>与递增指令计数，且教员在大屏或接线图页可直接通过顶栏速览浮层原地切组巡视。</li>
+            <li>考核到时自动收卷，或由教员点击红色<strong>「收卷评分」</strong>并在高危确认框内确认结束；后台只清理考题注入故障（保留教员原有手工故障）并锁定成绩。</li>
+            <li>在教员端<strong>「成绩单与排行」</strong>或学员端<strong>「同场排行与演练成绩单」</strong>中点击「详情」查看四项评分进度与告警记录，并点击<strong>「导出 CSV」</strong>或<strong>「打印成绩单」</strong>下载 A4 可打印 HTML 成绩单存档复盘。</li>
+          </ol>
+          <div class="expected-box">
+            <strong>做到什么算成功：</strong>开考后学员端自动发现并一键接入，开启闭环控制后教员端实时显示绿色「在线 · 闭环」与指令数；双端四项考核指标实时同步刷新；收卷后成绩单页自动归档排名，CSV 和 HTML 成绩单都能正常下载打开。
+          </div>
+        </div>
       </article>
 
       <!-- 第 8 章：常见问题排查与速查表 -->
@@ -1820,11 +2213,18 @@ python -X utf8 trainee/run.py</code></pre>
               <tr><td>教员端</td><td><code>GET /api/models</code></td><td>查所有模型列表、端口和运行状态</td></tr>
               <tr><td>教员端</td><td><code>POST /api/simulator-services/start</code></td><td>启动某个模型子服务（如 <code>{{"model": "IEEE118"}}</code>）</td></tr>
               <tr><td>教员端</td><td><code>GET /api/simulator104/service</code></td><td>查当前模型绑定的 IEC 104 通道与进程状态</td></tr>
-              <tr><td>模型子服务</td><td><code>GET /api/snapshot</code></td><td>拉一帧完整仿真快照（时钟、能流、量测、事件）</td></tr>
+              <tr><td>教员端</td><td><code>GET /api/drills/overview</code></td><td>查演练考题库、分组在线联调态、活跃场次与历史成绩单</td></tr>
+              <tr><td>教员端</td><td><code>POST /api/drills/sessions/start</code></td><td>一键并发拉起模型并启动多学员分组演练与自动打分</td></tr>
+              <tr><td>教员端</td><td><code>POST /api/drills/sessions/&lt;id&gt;/finish</code></td><td>手动收卷评分、清理考题注入故障并归档成绩单</td></tr>
+              <tr><td>教员端</td><td><code>GET /api/drills/sessions/&lt;id&gt;/report?format=html</code></td><td>导出某场演练的可打印 HTML 成绩单（<code>format=csv</code> 导 CSV）</td></tr>
+              <tr><td>模型子服务</td><td><code>GET /api/snapshot</code></td><td>拉一帧仿真快照（支持 <code>lite=1</code> 精简采样模式）</td></tr>
               <tr><td>模型子服务</td><td><code>POST /api/clock</code> / <code>/api/step</code></td><td>启动/暂停/变速时钟，或手动走一步</td></tr>
               <tr><td>学员端</td><td><code>POST /api/trainee/model-initialize</code></td><td>连教员模型子服务并初始化覆盖本地模型</td></tr>
               <tr><td>学员端</td><td><code>POST /api/trainee/receive</code></td><td>启动或停止接收教员端实时数据</td></tr>
               <tr><td>学员端</td><td><code>POST /api/trainee/renewable-control</code></td><td>触发新能源单次计算、启停实时控制或改控制参数</td></tr>
+              <tr><td>学员端</td><td><code>GET /api/trainee/drills/status</code></td><td>发现教员端演练场次并异步上报本机在线/闭环遥测心跳</td></tr>
+              <tr><td>学员端</td><td><code>POST /api/trainee/drills/join</code></td><td>按选定小组一键完成模型初始化与实时数据接收接入</td></tr>
+              <tr><td>学员端</td><td><code>GET /api/trainee/drills/report?session_id=&lt;id&gt;&amp;format=html</code></td><td>学员端代理导出当前或历史场次 HTML / CSV 成绩单</td></tr>
             </tbody>
           </table>
         </div>
@@ -1859,14 +2259,15 @@ python -X utf8 trainee/run.py</code></pre>
           <li><strong>算得真</strong>：不再是简单的功率加减表，而是交直流混合潮流 + 极地气象耦合 + 构网/跟网储能 SOC + 电制氢/储氢/燃料电池联立求解，每一步都能产出 800 多点真实可核对的电气与氢能数据。</li>
           <li><strong>分得清</strong>：教员端按模型起独立子服务，学员端通过网络拉模型、收测点、发指令，严格屏蔽教员内部真值；每个模型对应独立的 IEC 104 RTU 与通道，多模型并行不打架。</li>
           <li><strong>控得住</strong>：学员端新能源控制打通了“开环试算 → 策略核对 → 闭环自动下发 → 实线/虚线同图跟踪”的完整闭环，在暴风雪切出、极夜低光、设备跳闸等恶劣工况下都能自动兜底。</li>
-          <li><strong>用得顺</strong>：纯浏览器操作免装客户端，界面高密度不浪费屏幕，侧边栏支持折叠、浮出菜单、拖宽和排序，配齐 14 套皮肤、三语切换以及本手册的在线查阅和 HTML/PDF 一键下载。</li>
+          <li><strong>考得准</strong>：内置「演练考核」引擎，教员可出故障考题、为多学员小组一键克隆隔离模型并同步开考，自动统计恢复供电耗时、越限次数、弃风弃光率和耗油量，直接生成排名和可打印成绩单。</li>
+          <li><strong>用得顺</strong>：纯浏览器操作免装客户端，界面高密度不浪费屏幕，侧边栏支持折叠、浮出菜单、拖宽和排序，配齐 14 套皮肤、三语切换以及本手册的在线阅读、标准 A4 直接打印和 HTML/PDF 一键下载。</li>
         </ul>
 
         <h3 id="sec9-2">9.2 给不同角色的一线使用建议</h3>
         <div class="feature-grid">
           <div class="feature-card">
             <h4>给教员 / 培训讲师</h4>
-            <p>上课前先在「模型管理」里把要用到的模型克隆一份当演练副本，保留原模型做基线；出极端考题时，配合大屏「工况注入」和「控制指令 → 故障注入」能很快制造出贴近南极现场的组合故障。</p>
+            <p>上课前先在「模型管理」或「演练考核」里把基线模型克隆成各组演练副本，保留原模型做基线；出极端考题时，既可以用大屏「工况注入」即兴演练，也可以直接在「演练考核」里组卷自动打分并导出成绩单。</p>
           </div>
           <div class="feature-card">
             <h4>给学员 / 算法研发人员</h4>
@@ -1878,7 +2279,7 @@ python -X utf8 trainee/run.py</code></pre>
           </div>
           <div class="feature-card">
             <h4>给运维与部署人员</h4>
-            <p>平时直接用 <code>start.ps1</code> 后台起服务最省心；如果发现代码更新后浏览器界面还是旧样子，按 <code>Ctrl+Shift+R</code> 强制刷新一次即可；需要离线发文档给甲方，直接点顶栏「说明书 → 下载 PDF」。</p>
+            <p>平时直接用 <code>start.ps1</code> 后台起服务最省心；如果发现代码更新后浏览器界面还是旧样子，按 <code>Ctrl+Shift+R</code> 强制刷新一次即可；需要离线发文档或打印装订给甲方，直接点顶栏「说明书 → 下载 PDF」。</p>
           </div>
         </div>
 
@@ -1886,11 +2287,11 @@ python -X utf8 trainee/run.py</code></pre>
         <p>结合后续实际科考站运行与培训需求，这套平台还有几块值得继续加深的工作：</p>
         <ul>
           <li><strong>接入更多南极实测气象与负荷年份数据</strong>：把不同年份、不同季节的实测风速、辐照和科考站用电记录整理成标准曲线库，让年度仿真更贴合历史真实情况。</li>
-          <li><strong>增加多学员分组演练与自动打分</strong>：针对教员设定的故障考题，自动统计学员恢复供电耗时、越限次数、弃风弃光率和耗油量，直接给出演练成绩单。</li>
+          <li><strong>演练过程录像回放与时间轴复盘</strong>：在现有自动打分基础上，把演练期间的关键操作指令和越限节点挂到时间轴上，考完讲评时可以拖着进度条回放每一分钟发生了什么。</li>
           <li><strong>细化低温热管理与设备老化模型</strong>：进一步把极寒环境下的蓄电池保温能耗、电解槽冷启动预热时间和柴油机启停寿命折损纳入模型，让长期经济性评估更精确。</li>
         </ul>
         <div class="callout is-ok">
-          <strong>文档维护说明：</strong>本说明书由仓库内脚本 <code>scripts/build_manual.py</code> 自动生成，内含全部 21 张实机截图与 2 张架构图。后续如果软件新增了页面或按钮，只要更新截图和脚本说明并重新跑一遍构建命令，在线版、HTML 下载版和 PDF 下载版就会同步保持最新。
+          <strong>文档维护说明：</strong>本说明书由仓库内脚本 <code>scripts/build_manual.py</code> 自动生成，按标准 A4 纵向（210mm × 297mm）排版，内含全部 22 张实机截图与 2 张架构图。后续如果软件新增了页面或按钮，只要更新截图和脚本说明并重新跑一遍构建命令，在线 A4 版、HTML 下载版和 A4 PDF 打印版就会同步保持最新。
         </div>
       </article>
     </main>
@@ -1921,6 +2322,31 @@ python -X utf8 trainee/run.py</code></pre>
         const next = root.dataset.readingTheme === "dark" ? "light" : "dark";
         root.dataset.readingTheme = next;
         try {{ localStorage.setItem("polarManualTheme", next); }} catch (_e) {{}}
+      }});
+
+      const layoutBtn = document.getElementById("layoutModeToggle");
+      function syncLayoutButton() {{
+        const mode = root.dataset.layout === "wide" ? "wide" : "a4";
+        if (layoutBtn) {{
+          layoutBtn.textContent = mode === "a4" ? "A4 纸张" : "宽屏阅读";
+        }}
+      }}
+      try {{
+        const savedLayout = localStorage.getItem("polarManualLayout");
+        if (savedLayout === "wide" || savedLayout === "a4") {{
+          root.dataset.layout = savedLayout;
+        }}
+      }} catch (_e) {{}}
+      syncLayoutButton();
+      layoutBtn?.addEventListener("click", () => {{
+        const next = root.dataset.layout === "wide" ? "a4" : "wide";
+        root.dataset.layout = next;
+        syncLayoutButton();
+        try {{ localStorage.setItem("polarManualLayout", next); }} catch (_e) {{}}
+      }});
+
+      document.getElementById("printManualBtn")?.addEventListener("click", () => {{
+        window.print();
       }});
 
       const isFileProtocol = window.location.protocol === "file:";

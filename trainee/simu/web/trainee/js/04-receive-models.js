@@ -941,8 +941,73 @@ async function setActiveModel(modelId, shouldRefresh = true) {
   renderModelSelector();
   if ($("modelManagementDialog")?.open) renderModelManagementList();
   updatePendingCount();
+  const switchEpoch = Number(state.modelSwitchEpoch || 0);
   await loadWebRuntimeSettings();
+  if (Number(state.modelSwitchEpoch || 0) !== switchEpoch || state.activeModelId !== nextId) return;
   if (shouldRefresh) await refresh();
+}
+
+/**
+ * 供演练模块（11-drills.js）一键接入后统一同步本地模型上下文、请求锁、签名与调度器。
+ */
+async function applyJoinedDrillModelState(result) {
+  const targetId = result?.selected_model_id || state.activeModelId || state.models[0]?.id || "";
+  state.modelSwitchEpoch = Number(state.modelSwitchEpoch || 0) + 1;
+  if (state.measurementDeltaAbortController) {
+    try { state.measurementDeltaAbortController.abort(); } catch (_e) {}
+    state.measurementDeltaAbortController = null;
+  }
+  state.measurementDeltaRequestActive = false;
+  state.refreshRequestActive = false;
+  state.receiveRequestActive = false;
+  state.deviceRuntimeSignature = "";
+  state.deviceRuntimeNeedsFullRefresh = false;
+  state.deviceRuntimeWarning = "";
+  state.receiveStateRevision = "";
+  state.traceRunId = null;
+
+  if (Array.isArray(result?.models) && typeof normalizeModels === "function") {
+    state.models = normalizeModels(result.models);
+  }
+  if (typeof mergeBackendReceiveState === "function") {
+    mergeBackendReceiveState(targetId, result?.receive_state || {}, true);
+  }
+  if (typeof teacherConnectionFromPayload === "function" && typeof applyTeacherConnection === "function") {
+    const conn = teacherConnectionFromPayload(result, result?.connection?.link || "");
+    applyTeacherConnection(conn);
+  }
+  state.activeModelId = targetId;
+  try { localStorage.setItem("polarTraineeModelId", targetId); } catch (_e) {}
+  state.modelInitialized = true;
+  state.modelInitializedAt = result?.receive_state?.initialized_at || state.modelInitializedAt;
+  state.receiveMode = true;
+  state.frozen = false;
+  state.receiveEpoch = Number(state.receiveEpoch || 0) + 1;
+  if (typeof resetReceiveIssueStreak === "function") resetReceiveIssueStreak();
+  state.measurementDeltaSeq = 0;
+  state.measurementTraceHistory = [];
+  state.commandTraceHistory = [];
+  state.renewableTrendHistory = [];
+  state.lastReceiveAt = "";
+  state.snapshot = null;
+  state.snapshotSource = "";
+  state.localDefinitionSnapshot = null;
+  state.localDefinitionModelId = "";
+  if (typeof invalidateManualDefinitionChanges === "function") invalidateManualDefinitionChanges();
+  if (typeof clearStaticSnapshotCacheForModel === "function") clearStaticSnapshotCacheForModel(targetId);
+  if (typeof resetMeasurementHistoryHydration === "function") resetMeasurementHistoryHydration();
+  if (typeof resetRenewableTrendHistoryHydration === "function") resetRenewableTrendHistoryHydration({ clearHistory: true });
+  if (typeof persistActiveModelContext === "function") persistActiveModelContext({}, true);
+  renderModelSelector();
+  if (typeof renderReceiveMode === "function") renderReceiveMode();
+  if (typeof restartRefreshScheduler === "function") restartRefreshScheduler();
+  loadWebRuntimeSettings(true).catch(() => {});
+  if (typeof refreshRenewableControlState === "function") {
+    refreshRenewableControlState({ preview: false, render: currentPageName() === "renewable" }).catch(() => {});
+  }
+  if (typeof refreshFromTeacher === "function") {
+    refreshFromTeacher(state.receiveEpoch).catch(() => {});
+  }
 }
 
 async function loadModels() {
@@ -967,7 +1032,7 @@ async function loadModels() {
     else await setActiveModel(nextId, false);
     if ($("modelManagementDialog")?.open) renderModelManagementList();
   } catch (_error) {
-    state.models = [];
+    // 网络瞬断时保留已有模型列表，避免清空选择器
     renderModelSelector();
     if ($("modelManagementDialog")?.open) renderModelManagementList();
   }
@@ -1087,7 +1152,8 @@ async function refreshFromTeacher(epoch = state.receiveEpoch) {
       return;
     }
     const frameSnapshot = applyTraineeUiFrame(uiFrame);
-    if (!state.receiveMode || epoch !== state.receiveEpoch || !frameSnapshot) {
+    const effectiveEpoch = state.receiveEpoch;
+    if (!state.receiveMode || !frameSnapshot) {
       renderReceiveMode();
       return;
     }
@@ -1101,7 +1167,7 @@ async function refreshFromTeacher(epoch = state.receiveEpoch) {
     const snapshot = mergeTeacherSnapshotWithLocalDefinitions(state.snapshot, remoteSnapshot);
     if (
       !state.receiveMode
-      || epoch !== state.receiveEpoch
+      || effectiveEpoch !== state.receiveEpoch
       || state.activeModelId !== requestedModelId
       || Number(state.modelSwitchEpoch || 0) !== switchEpoch
     ) {
@@ -2171,15 +2237,22 @@ function handleOverviewBottomColumnSplitterKeydown(event) {
 function initOverviewBottomColumnSplitter() {
   const splitter = $("overviewBottomColumnSplitter");
   if (!splitter) return;
+  if (splitter.closest(".overview-bottom-grid")?.dataset?.uxBottomTabbed === "true") return;
   if (splitter.dataset.splitterReady === "true") return;
   splitter.dataset.splitterReady = "true";
-  applyOverviewBottomColumnRatio(state.overviewBottomColumnRatio);
+  applyOverviewBottomColumnRatio(state.overviewBottomColumnRatio, false);
   splitter.addEventListener("pointerdown", beginOverviewBottomColumnSplitterDrag);
   splitter.addEventListener("keydown", handleOverviewBottomColumnSplitterKeydown);
   window.addEventListener("pointermove", handleOverviewBottomColumnSplitterDrag);
   window.addEventListener("pointerup", finishOverviewBottomColumnSplitterDrag);
   window.addEventListener("pointercancel", finishOverviewBottomColumnSplitterDrag);
-  window.addEventListener("resize", () => applyOverviewBottomColumnRatio(overviewInitialBottomColumnRatio()));
+  let colResizeTimer = null;
+  window.addEventListener("resize", () => {
+    if (colResizeTimer) clearTimeout(colResizeTimer);
+    colResizeTimer = setTimeout(() => {
+      applyOverviewBottomColumnRatio(overviewInitialBottomColumnRatio(), false);
+    }, 120);
+  });
 }
 
 function verticalSplitDefaultRatio(splitId) {
@@ -2427,7 +2500,6 @@ function renderActiveTraineePage(snapshot = state.snapshot || {}, force = false)
     return;
   }
   if (activePage === "overview") {
-    renderTeacherWeather(snapshot);
     renderTraineeOverviewDashboard(snapshot);
     initOverviewBottomSplitter();
     initOverviewBottomColumnSplitter();
@@ -2472,6 +2544,10 @@ function renderActiveTraineePage(snapshot = state.snapshot || {}, force = false)
   }
   if (activePage === "renewable") {
     renderRenewableControl(snapshot);
+    return;
+  }
+  if (activePage === "drills") {
+    // 演练页拥有独立生命周期（由 showPage 控制 setActive），主轮询不再重复重启定时器
     return;
   }
   if (activePage === "manual-changes") {

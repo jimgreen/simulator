@@ -3786,6 +3786,997 @@ body.is-ux-nav-dragging {
   border-color: color-mix(in srgb, var(--teal) 46%, transparent);
 }
 
+/* ==========================================================================
+   16. 教员端「演练考核」高密度分组监控、考题配置与自动打分成绩单
+   ========================================================================== */
+.drill-page-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+}
+
+.drill-summary-strip {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  min-height: 34px;
+  padding: 5px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 12px;
+}
+
+.drill-summary-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.drill-summary-item > span {
+  color: var(--muted);
+}
+
+.drill-summary-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--line-strong);
+}
+
+.drill-toolbar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  flex: 0 0 auto;
+}
+
+.drill-toolbar-row .sub-tabs {
+  margin: 0;
+}
+
+.drill-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+}
+
+.drill-pane[hidden] {
+  display: none !important;
+}
+
+.drill-launch-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+}
+
+.drill-launch-bar label.compact-field {
+  display: inline-flex !important;
+  flex: 0 0 auto !important;
+  width: auto !important;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.drill-launch-bar select {
+  width: 268px !important;
+  min-width: 210px !important;
+  max-width: 320px !important;
+  height: 28px !important;
+  min-height: 28px !important;
+  padding: 0 28px 0 8px !important;
+  font-size: 12px !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.drill-launch-bar input[type="text"],
+.drill-launch-bar input[type="number"] {
+  height: 28px !important;
+  min-height: 28px !important;
+  padding: 0 8px !important;
+  font-size: 12px !important;
+}
+
+.drill-group-picker {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 10px 8px;
+  border-top: 1px solid var(--line);
+}
+
+.drill-group-picker-label {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.drill-group-chip {
+  display: inline-flex !important;
+  align-items: center !important;
+  flex: 0 0 auto !important;
+  width: auto !important;
+  gap: 6px !important;
+  padding: 4px 10px !important;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-subtle);
+  font-size: 12px;
+  white-space: nowrap !important;
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.drill-group-chip input[type="checkbox"] {
+  width: 14px !important;
+  height: 14px !important;
+  min-width: 14px !important;
+  min-height: 14px !important;
+  margin: 0 !important;
+  flex: 0 0 14px !important;
+}
+
+.drill-chip-name,
+.drill-chip-model {
+  white-space: nowrap !important;
+  flex: 0 0 auto;
+}
+
+.drill-group-chip.is-checked {
+  border-color: var(--teal);
+  background: color-mix(in srgb, var(--teal) 14%, var(--surface));
+}
+
+.drill-chip-model {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.drill-chip-model.is-ok {
+  color: var(--green);
+}
+
+.drill-page-layout button.primary,
+.drill-page-layout button.primary:hover,
+.drill-page-layout button.primary:focus,
+.drill-page-layout .compact-action-btn.primary,
+.drill-page-layout .compact-action-btn.primary:hover,
+.drill-page-layout .compact-action-btn.primary:focus {
+  color: var(--btn-primary-ink, #ffffff) !important;
+}
+
+/* 统一高危操作语义色（深浅全 14 套皮肤一致可见） */
+.drill-page-layout .danger-button,
+.ux-drill-quick-popover .danger-button {
+  background: var(--red) !important;
+  border-color: var(--red) !important;
+  color: #ffffff !important;
+}
+
+.drill-page-layout .danger-button:hover,
+.ux-drill-quick-popover .danger-button:hover {
+  filter: brightness(1.08);
+}
+
+.drill-page-layout .danger-outline,
+.drill-action-cell .danger-outline,
+.ux-drill-quick-popover .danger-outline {
+  background: color-mix(in srgb, var(--red) 10%, transparent) !important;
+  border-color: color-mix(in srgb, var(--red) 45%, transparent) !important;
+  color: var(--red) !important;
+}
+
+.drill-page-layout .danger-outline:hover,
+.drill-action-cell .danger-outline:hover,
+.ux-drill-quick-popover .danger-outline:hover {
+  background: color-mix(in srgb, var(--red) 18%, transparent) !important;
+  border-color: var(--red) !important;
+}
+
+.drill-launch-panel {
+  flex: 0 0 auto;
+  padding: 6px 10px !important;
+}
+
+.drill-input-xs {
+  width: 72px;
+  min-width: 64px;
+}
+
+.drill-input-sm {
+  width: 112px;
+  min-width: 96px;
+}
+
+.drill-input-md {
+  width: 172px;
+  min-width: 132px;
+}
+
+.drill-input-hub {
+  width: 210px;
+  min-width: 150px;
+}
+
+.drill-group-select {
+  min-width: 170px;
+  max-width: 260px;
+}
+
+.drill-mini-btn {
+  padding: 1px 7px !important;
+  min-height: 22px !important;
+  height: 22px !important;
+  font-size: 11px !important;
+  border-radius: 6px !important;
+}
+
+.drill-chip-online-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--green) 24%, transparent);
+  flex: 0 0 auto;
+}
+
+.drill-edit-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--amber);
+  background: color-mix(in srgb, var(--amber) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--amber) 42%, transparent);
+}
+
+.drill-edit-badge[hidden] {
+  display: none !important;
+}
+
+.drill-empty-inline {
+  font-size: 12px;
+  color: var(--muted);
+  padding: 4px 2px;
+}
+
+.drill-fill-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 8px 10px !important;
+  gap: 6px;
+}
+
+.drill-report-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.drill-table-wrap {
+  flex: 1 1 auto;
+  min-height: 160px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.drill-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.drill-table th,
+.drill-table td {
+  padding: 5px 7px !important;
+  text-align: left;
+  vertical-align: middle !important;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px !important;
+  white-space: nowrap;
+}
+
+.drill-table th.drill-col-center,
+.drill-table td.drill-col-center {
+  text-align: center !important;
+}
+
+.drill-table th.numeric-cell,
+.drill-table td.numeric-cell {
+  text-align: right !important;
+  font-variant-numeric: tabular-nums;
+}
+
+.drill-table td.drill-note-cell {
+  white-space: normal !important;
+  line-height: 1.35;
+  max-width: 280px;
+  min-width: 150px;
+  color: var(--muted);
+}
+
+.drill-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--surface-subtle);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.drill-table tbody tr:hover {
+  background: color-mix(in srgb, var(--teal) 8%, transparent);
+}
+
+.drill-table tbody tr.is-selected {
+  background: color-mix(in srgb, var(--teal) 14%, transparent);
+  box-shadow: inset 3px 0 0 var(--teal);
+}
+
+.drill-table tbody tr.is-editing {
+  background: color-mix(in srgb, var(--amber) 14%, transparent);
+  box-shadow: inset 3px 0 0 var(--amber);
+}
+
+.drill-sub-text {
+  display: block;
+  margin-top: 1px;
+  font-size: 11px;
+  line-height: 1.25;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.drill-empty-cell {
+  text-align: center !important;
+  color: var(--muted);
+  padding: 20px 10px !important;
+}
+
+.drill-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.drill-status-pill.is-running {
+  color: var(--green);
+  background: color-mix(in srgb, var(--green) 16%, transparent);
+}
+
+.drill-status-pill.is-done {
+  color: var(--teal);
+  background: var(--teal-soft);
+}
+
+.drill-status-pill.is-idle {
+  color: var(--muted);
+  background: var(--surface-subtle);
+}
+
+.drill-score-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-weight: 700;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.drill-score-badge.is-grade-a {
+  color: var(--green);
+  background: color-mix(in srgb, var(--green) 16%, transparent);
+}
+
+.drill-score-badge.is-grade-b {
+  color: var(--teal);
+  background: var(--teal-soft);
+}
+
+.drill-score-badge.is-grade-c {
+  color: var(--amber);
+  background: color-mix(in srgb, var(--amber) 16%, transparent);
+}
+
+.drill-score-badge.is-grade-d {
+  color: var(--red);
+  background: color-mix(in srgb, var(--red) 15%, transparent);
+}
+
+.drill-table td.is-warn-num {
+  color: var(--red);
+  font-weight: 700;
+}
+
+/* 宽屏左右双栏并排（教员端分组/考题在 >=1161px 自动双栏），窄屏自动回落单列 */
+.drill-split-two {
+  display: grid;
+  grid-template-columns: minmax(380px, 44%) minmax(0, 1fr);
+  gap: 8px;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.drill-split-two > .panel {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.drill-reports-split {
+  display: grid;
+  grid-template-columns: minmax(340px, 40%) minmax(0, 1fr);
+  gap: 8px;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.drill-reports-left,
+.drill-reports-right {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.drill-inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.drill-inline-form input,
+.drill-inline-form select {
+  height: 27px;
+  min-height: 27px;
+  padding: 0 7px;
+  font-size: 12px;
+}
+
+.drill-detail-dialog {
+  width: min(680px, 92vw);
+  padding: 0;
+  border-radius: 14px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-modal);
+}
+
+.drill-detail-dialog::backdrop {
+  background: rgba(15, 23, 42, 0.56);
+  backdrop-filter: blur(4px);
+}
+
+.drill-detail-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--teal) 10%, var(--surface-subtle));
+  margin-bottom: 12px;
+}
+
+.drill-detail-label {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.drill-detail-grade {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.drill-detail-score {
+  font-size: 28px;
+  font-family: var(--font-mono);
+  font-weight: 800;
+  color: var(--teal);
+  line-height: 1;
+}
+
+.drill-detail-section {
+  margin-top: 8px;
+}
+
+.drill-breakdown-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.drill-breakdown-card {
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface-subtle);
+}
+
+.drill-bd-top,
+.drill-bd-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.drill-bd-foot strong,
+.drill-bd-foot > span,
+.drill-bd-foot .mono-cell {
+  white-space: nowrap;
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.drill-bd-foot small {
+  color: var(--muted);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drill-bd-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--line);
+  margin: 6px 0;
+  overflow: hidden;
+}
+
+.drill-bd-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--teal), var(--green));
+}
+
+.drill-alerts-list {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  max-height: 120px;
+  overflow-y: auto;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* 顶栏演练速览胶囊 + 悬停/固定浮层（挂在模型胶囊旁空白区） */
+.ux-drill-hub {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.ux-drill-hub[hidden] {
+  display: none !important;
+}
+
+header.topbar .topbar-drill-badge,
+.topbar-drill-badge {
+  display: inline-flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  max-width: 204px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--green) 48%, transparent) !important;
+  background: color-mix(in srgb, var(--green) 16%, var(--surface)) !important;
+  color: var(--green) !important;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: transform 120ms ease, filter 120ms ease, box-shadow 120ms ease;
+}
+
+header.topbar .topbar-drill-badge:hover,
+.topbar-drill-badge:hover {
+  filter: brightness(1.06);
+  transform: translateY(-0.5px);
+}
+
+header.topbar .topbar-drill-badge.is-attention,
+.topbar-drill-badge.is-attention {
+  border-color: color-mix(in srgb, var(--amber) 58%, transparent) !important;
+  background: color-mix(in srgb, var(--amber) 18%, var(--surface)) !important;
+  color: var(--amber) !important;
+}
+
+.topbar-drill-badge[hidden] {
+  display: none !important;
+}
+
+.topbar-drill-badge span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ux-drill-quick-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 120;
+  width: min(336px, calc(100vw - 32px));
+  padding: 10px 11px;
+  border-radius: 12px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-modal);
+  display: none;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ux-drill-hub.is-open .ux-drill-quick-popover {
+  display: flex;
+}
+
+.drill-pop-meta-line {
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.drill-pop-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.drill-pop-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 7px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface-subtle);
+  font-size: 12px;
+}
+
+.drill-pop-info {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drill-pop-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: var(--muted);
+}
+
+.drill-pop-dot.is-online {
+  background: var(--green);
+}
+
+.drill-pop-dot.is-auto {
+  background: var(--teal);
+}
+
+.drill-pop-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.drill-pop-kpis {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  font-size: 11.5px;
+}
+
+.drill-pop-kpis > div {
+  padding: 5px 7px;
+  border-radius: 7px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.drill-pop-quick-grid {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+/* 侧栏演练考核菜单项在考 / 待接入呼吸角标 */
+.page-nav button[data-nav-page="drills"].has-drill-live,
+.page-nav button[data-nav-page="drills"].has-drill-attention {
+  position: relative;
+}
+
+.page-nav button[data-nav-page="drills"].has-drill-live::after,
+.page-nav button[data-nav-page="drills"].has-drill-attention::after {
+  content: "";
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.page-nav button[data-nav-page="drills"].has-drill-live::after {
+  background: var(--green);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 24%, transparent);
+}
+
+.page-nav button[data-nav-page="drills"].has-drill-attention::after {
+  background: var(--amber);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--amber) 26%, transparent);
+}
+
+#traineeDrillSessionSelect {
+  height: 26px;
+  max-width: 240px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.drill-action-cell {
+  white-space: nowrap;
+}
+
+.drill-action-cell .compact-action-btn {
+  padding: 2px 6px !important;
+  min-height: 22px !important;
+  font-size: 11.5px !important;
+}
+
+.drill-action-cell .compact-action-btn + .compact-action-btn {
+  margin-left: 4px;
+}
+
+.drill-pulse-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: currentColor;
+  box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 24%, transparent);
+}
+
+.drill-link-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.drill-link-pill.is-online {
+  background: color-mix(in srgb, var(--green) 16%, transparent);
+  color: var(--green);
+}
+
+.drill-link-pill.is-auto {
+  background: color-mix(in srgb, var(--teal) 18%, transparent);
+  color: var(--teal);
+}
+
+.drill-link-pill.is-offline {
+  background: var(--surface-subtle);
+  color: var(--muted);
+}
+
+.trainee-drill-connect-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.drill-toolbar-spacer {
+  flex: 1 1 auto;
+}
+
+.trainee-drill-quick-nav {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.drill-shortcut-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin-right: 5px;
+  background: var(--muted);
+  vertical-align: middle;
+}
+
+.drill-shortcut-dot.is-auto {
+  background: var(--green);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--green) 24%, transparent);
+}
+
+.drill-shortcut-dot.is-open {
+  background: var(--amber);
+}
+
+.drill-task-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--line);
+  background: var(--surface-subtle);
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.drill-banner-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.drill-score-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 96px;
+}
+
+.drill-meter-track {
+  display: block;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.drill-meter-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+}
+
+.drill-meter-fill.is-high {
+  background: var(--green);
+}
+
+.drill-meter-fill.is-mid {
+  background: var(--amber);
+}
+
+.drill-meter-fill.is-low {
+  background: var(--red);
+}
+
+.drill-comment-strip {
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--surface-subtle);
+  font-size: 12px;
+  color: var(--ink);
+  line-height: 1.5;
+}
+
+.drill-mine-tag {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--teal);
+  background: color-mix(in srgb, var(--teal) 15%, transparent);
+}
+
+@media (max-width: 1440px) {
+  header.topbar .topbar-drill-badge,
+  .topbar-drill-badge {
+    max-width: 162px;
+    padding: 0 8px;
+  }
+}
+
+@media (max-width: 1160px) {
+  .drill-split-two,
+  .drill-reports-split {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* 学员端 8 列排行榜在 <=1600px 视口保持宽表上下布局，确保零横向滚动 */
+@media (max-width: 1600px) {
+  body:has(#traineeDrillHubInput) .drill-split-two {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 1100px) {
+  .drill-breakdown-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+
 
 
 

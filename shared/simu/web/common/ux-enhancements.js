@@ -1066,7 +1066,7 @@
 
     const GROUP_DEFS = [
       { id: "monitor", zh: "监控概览", pages: ["screen", "overview", "diagram"] },
-      { id: "control", zh: "运行控制", pages: ["measurements", "runtime", "commands", "renewable", "curves"] },
+      { id: "control", zh: "运行控制", pages: ["measurements", "runtime", "commands", "renewable", "drills", "curves"] },
       { id: "system", zh: "模型系统", pages: ["model", "parameters", "logs", "history", "scada104"] },
     ];
 
@@ -2503,6 +2503,14 @@
   const OVERVIEW_SPARK_MAX = 60;
   let lastOverviewSig = "";
 
+  function escapeUxHtml(value) {
+    return String(value ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
   const OVERVIEW_GROUP_PENETRATION_MAP = Object.freeze({
     dcWind: "DCWindGen",
     acWind: "ACWindGen",
@@ -2510,6 +2518,10 @@
     acSolar: "ACPVGen",
     dcStorage: "DCStorageGen",
     acStorage: "ACStorageGen",
+    dcGridFollowingStorage: "DCStorageGen",
+    acGridFollowingStorage: "ACStorageGen",
+    dcGridFormingStorage: "DCStorageGen",
+    acGridFormingStorage: "ACStorageGen",
     dcLoad: "DCLoad",
     acLoad: "ACLoad",
     diesel: "ACDieselGen",
@@ -2601,7 +2613,7 @@
       const elecLoad = Math.max(0, readGroupPower("electrolyzer"));
       loadKw = dcLoad + acLoad + elecLoad;
 
-      ["dcStorage", "acStorage", "dcGridFormingStorage", "acGridFormingStorage"].forEach((key) => {
+      ["dcStorage", "acStorage", "dcGridFollowingStorage", "acGridFollowingStorage", "dcGridFormingStorage", "acGridFormingStorage"].forEach((key) => {
         const el = overviewSection.querySelector(`[data-overview-group="${key}"]`);
         if (!el || el.hidden) return;
         const txt = `${el.querySelector("[data-overview-soc]")?.textContent || ""} ${el.querySelector("[data-overview-meta]")?.textContent || ""}`;
@@ -2618,17 +2630,27 @@
       }
     }
 
-    // 2. 从真实快照 measurements 数组或 devices 补充母线电压极值（p.u.）与越限节点列表
+    // 2. 从真实快照 measurements.scada / definitions 或数组提取母线电压极值（p.u.）与越限节点列表
     if (snap) {
-      const measRows = Array.isArray(snap.measurements)
-        ? snap.measurements
-        : (Array.isArray(snap.scada_measurements) ? snap.scada_measurements : []);
+      let measRows = [];
+      if (Array.isArray(snap.measurements)) {
+        measRows = snap.measurements;
+      } else if (Array.isArray(snap.measurements?.scada)) {
+        measRows = snap.measurements.scada;
+      } else if (Array.isArray(snap.measurements?.real)) {
+        measRows = snap.measurements.real;
+      } else if (Array.isArray(snap.scada_measurements)) {
+        measRows = snap.scada_measurements;
+      }
+      const measDefs = Array.isArray(snap.measurements?.definitions) ? snap.measurements.definitions : null;
       for (let i = 0; i < measRows.length; i += 1) {
-        const row = measRows[i];
+        const rawRow = measRows[i];
+        const defRow = measDefs ? measDefs[i] : null;
+        const row = (rawRow && typeof rawRow === "object") ? rawRow : (defRow ? { ...defRow, value: rawRow } : null);
         if (!row || typeof row !== "object") continue;
-        const mKey = String(row.key || row.meas_type || row.field || row.name || "").toLowerCase();
-        const devName = String(row.dev_name || row.device || row.name || "");
-        const devType = String(row.dev_type || row.type || "");
+        const mKey = String(row.key || row.meas_type || row.field || defRow?.meas_type || row.name || "").toLowerCase();
+        const devName = String(row.dev_name || defRow?.dev_name || row.device || row.name || "");
+        const devType = String(row.dev_type || defRow?.dev_type || row.type || "");
         const val = Number(row.value ?? row.meas ?? row.val ?? row.v);
         if (!Number.isFinite(val)) continue;
         if ((/(?:^|_)(?:v_pu|u_pu|vm_pu|voltage_pu|u_mag)(?:$|_)/.test(mKey) || (/node/i.test(devType) && /(?:^|\.)v$|u_pu|v_pu/.test(mKey))) && val > 0.1 && val < 2.5) {
@@ -2942,29 +2964,38 @@
     const ox = (w - svgW * scale) / 2;
     const oy = (h - svgH * scale) / 2;
 
-    const nodes = svg.querySelectorAll("[data-device-name], [data-dev-name], [id]");
-    let drawn = 0;
-    for (let i = 0; i < nodes.length && drawn < 260; i += 1) {
-      const el = nodes[i];
-      if (typeof el.getBBox !== "function") continue;
-      const tag = String(el.tagName || "").toLowerCase();
-      if (tag === "defs" || tag === "symbol" || tag === "clippath") continue;
-      if (!el.dataset?.deviceName && !el.dataset?.devName && tag !== "g") continue;
-      let box;
-      try {
-        box = el.getBBox();
-      } catch (_e) {
-        continue;
+    // 缓存当前 SVG 节点的几何 bbox，避免每 1.2s 触发 260 次同步 getBBox() 强制重排
+    if (!svg.__uxMinimapBoxes) {
+      const cached = [];
+      const nodes = svg.querySelectorAll("[data-device-name], [data-dev-name], [id]");
+      for (let i = 0; i < nodes.length && cached.length < 260; i += 1) {
+        const el = nodes[i];
+        if (typeof el.getBBox !== "function") continue;
+        const tag = String(el.tagName || "").toLowerCase();
+        if (tag === "defs" || tag === "symbol" || tag === "clippath") continue;
+        if (!el.dataset?.deviceName && !el.dataset?.devName && tag !== "g") continue;
+        let box;
+        try {
+          box = el.getBBox();
+        } catch (_e) {
+          continue;
+        }
+        if (!box || (box.width <= 0 && box.height <= 0)) continue;
+        cached.push({ el, x: box.x, y: box.y, width: box.width, height: box.height });
       }
-      if (!box || (box.width <= 0 && box.height <= 0)) continue;
-      const rx = ox + (box.x - vbX) * scale;
-      const ry = oy + (box.y - vbY) * scale;
-      const rw = Math.max(2, box.width * scale);
-      const rh = Math.max(2, box.height * scale);
-      ctx.fillStyle = el.classList.contains("ux-diagram-heat-danger") ? dangerColor : nodeColor;
-      ctx.globalAlpha = el.classList.contains("ux-diagram-heat-danger") ? 0.9 : 0.45;
+      svg.__uxMinimapBoxes = cached;
+    }
+    const cachedBoxes = svg.__uxMinimapBoxes || [];
+    for (let i = 0; i < cachedBoxes.length; i += 1) {
+      const item = cachedBoxes[i];
+      const rx = ox + (item.x - vbX) * scale;
+      const ry = oy + (item.y - vbY) * scale;
+      const rw = Math.max(2, item.width * scale);
+      const rh = Math.max(2, item.height * scale);
+      const isDanger = item.el.classList.contains("ux-diagram-heat-danger");
+      ctx.fillStyle = isDanger ? dangerColor : nodeColor;
+      ctx.globalAlpha = isDanger ? 0.9 : 0.45;
       ctx.fillRect(rx, ry, rw, rh);
-      drawn += 1;
     }
 
     // 绘制当前画布可见视口框
@@ -3037,7 +3068,7 @@
           matches.forEach((m, idx) => {
             const li = document.createElement("li");
             if (idx === 0) li.classList.add("is-active");
-            li.innerHTML = `<span>${m.name}</span><small>${m.type}</small>`;
+            li.innerHTML = `<span>${escapeUxHtml(m.name)}</span><small>${escapeUxHtml(m.type)}</small>`;
             li.addEventListener("click", () => {
               if (typeof window.focusDiagramDeviceByName === "function") {
                 window.focusDiagramDeviceByName(canvasHost, m.name);
@@ -3058,9 +3089,18 @@
             input.blur();
           }
         });
-        document.addEventListener("click", (event) => {
-          if (event.target instanceof Node && !hud.contains(event.target)) list.hidden = true;
-        });
+        if (!window.__uxDiagramHudDocClickBound) {
+          window.__uxDiagramHudDocClickBound = true;
+          document.addEventListener("click", (event) => {
+            if (!(event.target instanceof Node)) return;
+            document.querySelectorAll(".ux-diagram-hud").forEach((h) => {
+              if (!h.contains(event.target)) {
+                const l = h.querySelector(".ux-diagram-search-results");
+                if (l) l.hidden = true;
+              }
+            });
+          });
+        }
       }
     }
 
@@ -3141,6 +3181,9 @@
       lastDiagramHeatSig = sig;
       const dangerSet = new Set();
       const warnSet = new Set();
+      (metrics?.violations || []).forEach((v) => {
+        if (v?.name) dangerSet.add(String(v.name).trim());
+      });
       getCurrentSnapshotDevices().forEach((d) => {
         const name = String(d?.name || d?.dev_name || "").trim();
         if (!name) return;
@@ -3195,8 +3238,10 @@
           return resp;
         })
         .catch((err) => {
-          perfStats.errors += 1;
-          updatePerfPillDisplay();
+          if (err?.name !== "AbortError") {
+            perfStats.errors += 1;
+            updatePerfPillDisplay();
+          }
           throw err;
         });
     };
@@ -3254,7 +3299,7 @@
             <button type="button" class="compact-action-btn" data-close-alert-pop>${tr("关闭")}</button>
           </div>
           <ul class="ux-alert-summary-list">
-            ${items.map((it) => `<li class="ux-alert-summary-item" data-jump-dev="${it.name}"><strong>${it.name}</strong><span>${it.text}</span></li>`).join("")}
+            ${items.map((it) => `<li class="ux-alert-summary-item" data-jump-dev="${escapeUxHtml(it.name)}"><strong>${escapeUxHtml(it.name)}</strong><span>${escapeUxHtml(it.text)}</span></li>`).join("")}
           </ul>
         `;
         pop.querySelector("[data-close-alert-pop]")?.addEventListener("click", () => {
@@ -3434,7 +3479,9 @@
       const svcTxt = (svcStateEl?.textContent || "").trim();
       if (modelSub) modelSub.textContent = modeTxt || svcTxt || "—";
       if (modelDot) {
-        modelDot.dataset.state = svcState === "running" ? "running" : (svcState === "error" ? "error" : "stopped");
+        modelDot.dataset.state = svcState === "running"
+          ? "running"
+          : ((svcState === "error" || svcState === "failed") ? "error" : ((svcState === "starting" || svcState === "stopping") ? "paused" : "stopped"));
       }
     }
 
@@ -3459,10 +3506,13 @@
       clockDot.dataset.state = rawClockState === "running" ? "running" : (rawClockState === "paused" ? "paused" : "stopped");
     }
 
-    // 3. 显示胶囊当前值同步（主题 3 色点 + 语言简码 + 接口延迟）
+    // 3. 显示胶囊当前值同步（仅主题变化时重绘 3 色点避免每拍重建 DOM）
     const curTheme = document.documentElement.dataset.theme || "minimalist-light";
     const swatchSlot = document.getElementById("uxDisplayHubSwatchDots");
-    if (swatchSlot) swatchSlot.innerHTML = renderThemeSwatchDots(curTheme);
+    if (swatchSlot && swatchSlot.dataset.uxSwatchTheme !== curTheme) {
+      swatchSlot.dataset.uxSwatchTheme = curTheme;
+      swatchSlot.innerHTML = renderThemeSwatchDots(curTheme);
+    }
     const curLang = document.documentElement.lang || "zh-CN";
     const langCodeMap = { "zh-CN": "中", "en-US": "EN", "ru-RU": "RU" };
     const langShortEl = document.getElementById("uxDisplayHubLang");
@@ -3510,7 +3560,7 @@
     const hubsWrap = document.createElement("div");
     hubsWrap.className = "ux-topbar-hubs";
 
-    // 按需告警徽章紧邻三胶囊左侧
+    // 按需告警徽章紧邻三胶囊左侧（演练徽章挂至左侧模型胶囊旁空白区，避免与中央主桥标题重叠）
     const alertBadge = document.getElementById("topbarAlertBadge");
     if (alertBadge) hubsWrap.appendChild(alertBadge);
 
@@ -3601,6 +3651,19 @@
     modelHub.append(modelTrigger, modelPop);
     bindHubHoverAndPin(modelHub, modelTrigger);
     leftGroup.appendChild(modelHub);
+    const drillBadge = document.getElementById("topbarDrillBadge");
+    if (drillBadge) {
+      const drillHub = document.createElement("div");
+      drillHub.id = "uxDrillHub";
+      drillHub.className = "ux-hub is-left-anchored ux-drill-hub";
+      const drillPop = document.createElement("div");
+      drillPop.id = "uxDrillQuickPopover";
+      drillPop.className = "ux-hub-popover ux-drill-quick-popover";
+      drillPop.setAttribute("role", "dialog");
+      drillHub.append(drillBadge, drillPop);
+      bindHubHoverAndPin(drillHub, drillBadge);
+      leftGroup.appendChild(drillHub);
+    }
 
     // 清理旧的空 .model-toolbar 容器
     const oldModelToolbar = topbar.querySelector(".model-toolbar");
@@ -3974,13 +4037,13 @@
   function runActivePageEnhancementTick() {
     if (document.hidden) return;
     syncTopbarHubReadouts();
-    ensureOverviewLiveEnhancements();
-    enhanceHorizontalTabsScroll();
-    enhanceGenericTableCsvExports();
-    enhanceCurveCanvases();
+    const overviewActive = Boolean(document.querySelector('.page-section[data-page="overview"].is-active'));
+    const diagramActive = Boolean(document.querySelector('.page-section[data-page="diagram"].is-active'));
+    if (!overviewActive && !diagramActive) return;
+    if (overviewActive) ensureOverviewLiveEnhancements();
     const metrics = extractLiveOverviewMetrics();
-    updateOverviewLiveStripAndMeters(metrics);
-    updateDiagramLiveEnhancements(metrics);
+    if (overviewActive) updateOverviewLiveStripAndMeters(metrics);
+    if (diagramActive) updateDiagramLiveEnhancements(metrics);
   }
 
   /**
@@ -4036,7 +4099,6 @@
     document.querySelectorAll(".page-nav button[data-nav-page]").forEach((btn) => {
       btn.addEventListener("click", () => {
         flashTopProgress();
-        setTimeout(runActivePageEnhancementTick, 80);
       });
     });
     const modelSel = document.getElementById("modelSelector");
