@@ -1003,10 +1003,11 @@
         <li><a class="toc-l2" href="#tut8">示例 8：开 104 通道对接外部 SCADA 主站</a></li>
         <li><a class="toc-l2" href="#tut9">示例 9：组织多学员分组演练并自动打分</a></li>
 
-        <li><a class="toc-l1" href="#ch8">第 8 章 常见问题排查与速查表</a></li>
+        <li><a class="toc-l1" href="#ch8">第 8 章 常见问题排查、MCP 接入与速查表</a></li>
         <li><a class="toc-l2" href="#sec8-1">8.1 遇到问题怎么查（FAQ）</a></li>
         <li><a class="toc-l2" href="#sec8-2">8.2 常用 HTTP 接口速查</a></li>
         <li><a class="toc-l2" href="#sec8-3">8.3 常用键盘快捷键</a></li>
+        <li><a class="toc-l2" href="#sec8-4">8.4 AI 接入与 MCP 服务（Streamable HTTP）</a></li>
 
         <li><a class="toc-l1" href="#ch9">第 9 章 项目总结</a></li>
         <li><a class="toc-l2" href="#sec9-1">9.1 目前已经做成了什么</a></li>
@@ -1019,16 +1020,16 @@
       <!-- 封面（A4 独立第 1 页） -->
       <section class="cover-card">
         <div class="cover-main">
-          <span class="cover-kicker">软件说明书与实操教程 · V2.8 · A4 标准印刷版</span>
+          <span class="cover-kicker">软件说明书与实操教程 · V2.9 · A4 标准印刷版</span>
           <h1>极地微电网仿真与智能调控系统<br/>使用说明书</h1>
           <p class="cover-subtitle">
-            面向南极秦岭站等极地孤岛微电网编写。本书把教员端（模拟台）和学员端（调控台）的每一个页面、每一个关键按钮、怎么配置启动、怎么双端联调、怎么组织多学员分组演练与自动打分以及 9 个常见实操案例都讲明白，配了 23 张真实运行截图，照着就能上手。正文与下载 PDF 均按标准 A4 纵向（210mm × 297mm）版心排版，支持直接双面打印装订。
+            面向南极秦岭站等极地孤岛微电网编写。本书把教员端（模拟台）和学员端（调控台）的每一个页面、每一个关键按钮、怎么配置启动、怎么双端联调、怎么组织多学员分组演练与自动打分、怎么通过标准 MCP（Streamable HTTP）服务开放给 AI 调用以及 9 个常见实操案例都讲明白，配了 23 张真实运行截图，照着就能上手。正文与下载 PDF 均按标准 A4 纵向（210mm × 297mm）版心排版，支持直接双面打印装订。
           </p>
           <div class="meta-grid">
-            <div class="meta-box"><span>教员端默认网址</span><strong>http://127.0.0.1:18710/</strong></div>
-            <div class="meta-box"><span>学员端默认网址</span><strong>http://127.0.0.1:18720/</strong></div>
+            <div class="meta-box"><span>教员端 / 学员端网址</span><strong>:18710 / :18720</strong></div>
+            <div class="meta-box"><span>MCP 服务默认端点</span><strong>http://127.0.0.1:18730/mcp</strong></div>
             <div class="meta-box"><span>运行环境</span><strong>Python 3.11+ / Chrome / Edge</strong></div>
-            <div class="meta-box"><span>版式与更新日期</span><strong>A4 纵向（210×297mm）· 2026-12-02</strong></div>
+            <div class="meta-box"><span>版式与更新日期</span><strong>A4 纵向（210×297mm）· 2026-12-03</strong></div>
           </div>
           <div class="cover-downloads">
             <a class="top-btn is-primary" href="/manual/download/pdf" download="极地微电网仿真与智能调控系统-软件说明书-A4打印版.pdf">下载 A4 PDF 版（适合直接打印装订）</a>
@@ -1037,8 +1038,8 @@
           </div>
         </div>
         <div class="cover-print-footer">
-          <span>极地微电网仿真与智能调控系统 · 软件说明书（V2.8）</span>
-          <span>印制规格：ISO 216 A4（210mm × 297mm）· 含 23 张实机截图与 9 个实操示例</span>
+          <span>极地微电网仿真与智能调控系统 · 软件说明书（V2.9）</span>
+          <span>印制规格：ISO 216 A4（210mm × 297mm）· 含 23 张实机截图、9 个实操示例与 MCP 接入规范</span>
         </div>
       </section>
 
@@ -1125,11 +1126,12 @@
             </ul>
           </div>
           <div class="print-toc-group">
-            <div class="print-toc-ch">第 8 章 常见问题排查与速查表</div>
+            <div class="print-toc-ch">第 8 章 常见问题排查、MCP 接入与速查表</div>
             <ul>
               <li>8.1 遇到问题怎么查（FAQ）</li>
               <li>8.2 常用 HTTP 接口速查</li>
               <li>8.3 常用键盘快捷键</li>
+              <li>8.4 AI 接入与 MCP 服务（Streamable HTTP）</li>
             </ul>
           </div>
           <div class="print-toc-group">
@@ -2184,9 +2186,9 @@ python -X utf8 trainee/run.py</code></pre>
         </div>
       </article>
 
-      <!-- 第 8 章：常见问题排查与速查表 -->
+      <!-- 第 8 章：常见问题排查、MCP 接入与速查表 -->
       <article id="ch8" class="chapter-card">
-        <h2><span class="chapter-num">CH 08</span>常见问题排查与速查表</h2>
+        <h2><span class="chapter-num">CH 08</span>常见问题排查、MCP 接入与速查表</h2>
 
         <h3 id="sec8-1">8.1 遇到问题怎么查（FAQ）</h3>
         <div class="table-wrap">
@@ -2275,6 +2277,76 @@ python -X utf8 trainee/run.py</code></pre>
             </tbody>
           </table>
         </div>
+
+        <h3 id="sec8-4">8.4 AI 接入与 MCP 服务（Streamable HTTP）</h3>
+        <p>
+          <strong>干什么用：</strong>系统内置独立封装的 <code>mcp_server/</code> 包，基于官方 Python <code>mcp</code> SDK（<code>FastMCP</code>）把教员端模拟台、各电网模型子服务、多学员分组演练、学员端新能源闭环控制及 IEC 104 联动全部封装成标准 <strong>Model Context Protocol（MCP）</strong> 服务，让大模型或 AI 智能体可以直接做运行巡检、故障出题、自动演练与闭环辅助调度。
+        </p>
+        <div class="feature-grid">
+          <div class="feature-card">
+            <h4>统一 Streamable HTTP 传输</h4>
+            <p>默认启动监听 <code>127.0.0.1:18730</code>，同时开放 <code>POST /mcp</code> 与兼容别名 <code>POST /api/mcp</code>，并提供 <code>GET /health</code> 探活；也支持 <code>--transport stdio</code>、<code>--stateless</code> 与 <code>--json-response</code> 参数。</p>
+          </div>
+          <div class="feature-card">
+            <h4>标准协议能力全覆盖</h4>
+            <p>完整支持 <code>initialize</code>、<code>tools/list</code>、<code>tools/call</code>、<code>resources/list</code>、<code>resources/read</code>（4 个 <code>polar://</code> 只读资源）及 <code>prompts/list</code>、<code>prompts/get</code>（3 个业务编排模板）。</p>
+          </div>
+          <div class="feature-card">
+            <h4>四模块统一前缀命名</h4>
+            <p>全部 <strong>33 个工具</strong>按模块清晰前缀命名：<code>polar_sim_*</code>（15 个）、<code>polar_drill_*</code>（8 个）、<code>polar_trainee_*</code>（8 个）、<code>polar_scada104_*</code>（2 个），天然避免多服务聚合时的工具重名冲突。</p>
+          </div>
+          <div class="feature-card">
+            <h4>严格读写分离与高危标注</h4>
+            <p>每个工具均附带标准 MCP <code>ToolAnnotations</code>（<code>readOnlyHint</code> / <code>destructiveHint</code> / <code>idempotentHint</code>）、<code>meta.requires_confirmation</code> 及描述前缀（<code>[只读]</code>、<code>[写操作]</code>、<code>[高危控机]</code>、<code>[高危写操作]</code>、<code>[高危删除]</code>），方便 AI 网关对控机和删除操作做审批拦截。</p>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th style="width:18%;">模块前缀</th><th style="width:16%;">工具数</th><th style="width:32%;">代表只读工具（<code>readOnlyHint=true</code>）</th><th>代表写/高危控机工具（<code>destructiveHint=true</code>）</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>polar_sim_*</code></td>
+                <td>15 个（8 只读 / 7 写控）</td>
+                <td><code>polar_sim_health_overview</code>、<code>polar_sim_list_models</code>、<code>polar_sim_get_snapshot</code>、<code>polar_sim_query_measurements</code>、<code>polar_sim_get_logs</code></td>
+                <td><code>polar_sim_control_service</code>、<code>polar_sim_control_clock</code>、<code>polar_sim_set_faults</code>、<code>polar_sim_execute_controls</code>、<code>polar_sim_delete_model</code></td>
+              </tr>
+              <tr>
+                <td><code>polar_drill_*</code></td>
+                <td>8 个（3 只读 / 5 写控）</td>
+                <td><code>polar_drill_get_overview</code>、<code>polar_drill_sample_session</code>、<code>polar_drill_export_report</code></td>
+                <td><code>polar_drill_start_session</code>、<code>polar_drill_finish_session</code>、<code>polar_drill_delete_entity</code>（另含 <code>save_group</code> / <code>save_scenario</code>）</td>
+              </tr>
+              <tr>
+                <td><code>polar_trainee_*</code></td>
+                <td>8 个（3 只读 / 5 高危控）</td>
+                <td><code>polar_trainee_get_status</code>、<code>polar_trainee_get_renewable_state</code>、<code>polar_trainee_get_drill_status</code></td>
+                <td><code>polar_trainee_initialize_model</code>、<code>polar_trainee_set_receive</code>、<code>polar_trainee_send_commands</code>、<code>polar_trainee_control_renewable</code>、<code>polar_trainee_join_drill</code></td>
+              </tr>
+              <tr>
+                <td><code>polar_scada104_*</code></td>
+                <td>2 个（1 只读 / 1 高危控）</td>
+                <td><code>polar_scada104_get_status</code>（状态 / 四遥点表 / 报文日志）</td>
+                <td><code>polar_scada104_control_process</code>（启停或重启模型专属 104 通道进程）</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <pre><code># 1. 启动 MCP Streamable HTTP 服务（确保教员端 :18710 和/或学员端 :18720 已运行）
+python -X utf8 -m mcp_server
+
+# 2. 自定义端口或连接远端教员/学员地址（兼容 /mcp 与 /api/mcp）
+python -X utf8 -m mcp_server --host 127.0.0.1 --port 18730 --simulator-url http://127.0.0.1:18710 --trainee-url http://127.0.0.1:18720
+
+# 3. 运行 MCP 服务全套自动化单元测试（命名规范、高危标注、业务防越界及 /mcp 与 /api/mcp 双路径协议测试）
+python -X utf8 -m unittest simulator.tests.test_mcp_server -v</code></pre>
+
+        <div class="callout is-ok">
+          <strong>客户端接入模板：</strong>仓库内已提供开箱即用的配置样例 <code>mcp_server/mcp_config.example.json</code> 与完整工具文档 <code>mcp_server/README.md</code>。主流支持 Streamable HTTP 的 AI 客户端直接填入 <code>http://127.0.0.1:18730/mcp</code>（或 <code>/api/mcp</code>）即可发现并调用全部工具与资源。
+        </div>
       </article>
 
       <!-- 第 9 章：新增！项目总结 -->
@@ -2291,6 +2363,7 @@ python -X utf8 trainee/run.py</code></pre>
           <li><strong>控得住</strong>：学员端新能源控制打通了“开环试算 → 策略核对 → 闭环自动下发 → 实线/虚线同图跟踪”的完整闭环，在暴风雪切出、极夜低光、设备跳闸等恶劣工况下都能自动兜底。</li>
           <li><strong>考得准</strong>：内置「演练考核」引擎，教员可出故障考题、为多学员小组一键克隆隔离模型并同步开考，自动统计恢复供电耗时、越限次数、弃风弃光率和耗油量，直接生成排名和可打印成绩单。</li>
           <li><strong>用得顺</strong>：纯浏览器操作免装客户端，界面高密度不浪费屏幕，侧边栏支持折叠、浮出菜单、拖宽和排序，配齐 14 套皮肤、三语切换以及本手册的在线阅读、标准 A4 直接打印和 HTML/PDF 一键下载。</li>
+          <li><strong>AI 接得上</strong>：内置独立 <code>mcp_server/</code> 标准 MCP 服务（默认 Streamable HTTP <code>/mcp</code> 与 <code>/api/mcp</code>），将 33 项核心能力按模块前缀与安全等级清晰封装，并通过 <code>simulator/tests/test_mcp_server.py</code> 自动化验收，可直接接入大模型智能体执行诊断、演练编排与辅助调度。</li>
         </ul>
 
         <h3 id="sec9-2">9.2 给不同角色的一线使用建议</h3>
@@ -2321,7 +2394,7 @@ python -X utf8 trainee/run.py</code></pre>
           <li><strong>细化低温热管理与设备老化模型</strong>：进一步把极寒环境下的蓄电池保温能耗、电解槽冷启动预热时间和柴油机启停寿命折损纳入模型，让长期经济性评估更精确。</li>
         </ul>
         <div class="callout is-ok">
-          <strong>文档维护说明：</strong>本说明书由仓库内脚本 <code>scripts/build_manual.py</code> 自动生成，按标准 A4 纵向（210mm × 297mm）排版，内含全部 22 张实机截图与 2 张架构图。后续如果软件新增了页面或按钮，只要更新截图和脚本说明并重新跑一遍构建命令，在线 A4 版、HTML 下载版和 A4 PDF 打印版就会同步保持最新。
+          <strong>文档维护说明：</strong>本说明书由仓库内脚本 <code>scripts/build_manual.py</code> 自动生成，按标准 A4 纵向（210mm × 297mm）排版，内含全部 23 张实机截图与 2 张架构图。后续如果软件新增了页面或按钮，只要更新截图和脚本说明并重新跑一遍构建命令，在线 A4 版、HTML 下载版和 A4 PDF 打印版就会同步保持最新。
         </div>
       </article>
     </main>

@@ -1,0 +1,25 @@
+{
+  "mcpServers": {
+    "polar-microgrid-http": {
+      "transport": "streamable-http",
+      "url": "http://127.0.0.1:18730/mcp",
+      "note": "推荐方式：支持 POST /mcp 及兼容别名 POST /api/mcp；先执行 python -X utf8 -m mcp_server 启动服务。"
+    },
+    "polar-microgrid-stdio": {
+      "command": "python",
+      "args": [
+        "-X",
+        "utf8",
+        "-m",
+        "mcp_server",
+        "--transport",
+        "stdio"
+      ],
+      "cwd": "d:/codex/simulator",
+      "env": {
+        "POLAR_SIMULATOR_URL": "http://127.0.0.1:18710",
+        "POLAR_TRAINEE_URL": "http://127.0.0.1:18720"
+      }
+    }
+  }
+}
