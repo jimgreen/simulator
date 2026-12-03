@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=65.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "polar-microgrid-simulator"
+version = "2.9.0"
+description = "极地微电网仿真与智能调控系统（教员端模拟台、学员端调控台与 MCP 服务）"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=1.24,<3",
+    "scipy>=1.10,<1.18",
+]
+
+[project.optional-dependencies]
+mcp = [
+    "mcp>=1.12,<2",
+    "uvicorn>=0.30,<1",
+    "httpx>=0.27,<1",
+    "starlette>=0.38,<2",
+]
+
+[tool.setuptools]
+packages = ["mcp_server"]

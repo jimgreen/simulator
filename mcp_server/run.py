@@ -141,6 +141,8 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
 
 
 def main(argv: Optional[list[str]] = None) -> None:
+    if sys.version_info < (3, 11):
+        raise SystemExit("Python 3.11 or newer is required.")
     args = parse_args(argv)
     client = PolarBackendClient(
         simulator_url=args.simulator_url,
@@ -148,7 +150,14 @@ def main(argv: Optional[list[str]] = None) -> None:
     )
 
     if args.transport == "streamable-http":
-        import uvicorn
+        try:
+            import uvicorn
+        except ImportError as exc:
+            req_file = Path(__file__).resolve().parent / "requirements.txt"
+            raise SystemExit(
+                f"缺少 MCP 依赖：{exc}。请先执行："
+                f'"{sys.executable}" -m pip install -r "{req_file}"'
+            ) from exc
 
         primary = "/" + str(args.path or "/mcp").strip("/")
         app = build_streamable_http_app(

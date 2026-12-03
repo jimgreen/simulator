@@ -1,0 +1,3 @@
+# 极地微电网仿真与智能调控系统全量依赖（兼容 Python 3.11+）
+-r shared/requirements.txt
+-r mcp_server/requirements.txt

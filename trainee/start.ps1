@@ -2,7 +2,8 @@ param([string]$Python = 'python')
 $ErrorActionPreference = 'Stop'
 $pythonExe = (Get-Command $Python -ErrorAction Stop).Source
 $launcher = Join-Path $PSScriptRoot 'run.py'
-$requirements = Join-Path $PSScriptRoot 'requirements.txt'
+$sharedReq = Join-Path (Split-Path $PSScriptRoot -Parent) 'shared\requirements.txt'
+$requirements = if (Test-Path -LiteralPath $sharedReq) { $sharedReq } else { Join-Path $PSScriptRoot 'requirements.txt' }
 & $pythonExe -c 'import numpy, scipy'
 if ($LASTEXITCODE -ne 0) { throw ('Install dependencies: "' + $pythonExe + '" -m pip install -r "' + $requirements + '"') }
 $settings = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'startup.json') -Raw | ConvertFrom-Json

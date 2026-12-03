@@ -4,6 +4,8 @@
 
 ## 1. 快速启动
 
+环境要求：**Python 3.11+**（首次使用请先安装依赖：`python -m pip install -r mcp_server/requirements.txt`）。
+
 确保教员端（`simulator/run.py`）和/或学员端（`trainee/run.py`）已启动后，运行：
 
 ```powershell
