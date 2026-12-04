@@ -55,6 +55,13 @@ SHARED_ASSET_MAP: tuple[tuple[Path, tuple[Path, ...]], ...] = (
         ),
     ),
     (
+        COMMON_DIR / "ai-assistant.js",
+        (
+            REPO_ROOT / "simulator" / "simu" / "web" / "simulator" / "js" / "12-ai-assistant.js",
+            REPO_ROOT / "trainee" / "simu" / "web" / "trainee" / "js" / "12-ai-assistant.js",
+        ),
+    ),
+    (
         COMMON_DIR / "assets" / "qinling-hero.jpg",
         (
             REPO_ROOT / "simulator" / "simu" / "web" / "simulator" / "assets" / "qinling-hero.jpg",

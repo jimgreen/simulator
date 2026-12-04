@@ -28,9 +28,11 @@ try:
         send_json_response,
         should_demote_access_log,
     )
+    from .ai_harness import PolarAiHarness
     from .drill_manager import DrillAssessmentManager
     from .simulator_cluster import SimulatorClusterManager
 except ImportError:  # pragma: no cover - legacy direct-module compatibility.
+    from ai_harness import PolarAiHarness
     from drill_manager import DrillAssessmentManager
     from http_common import (
         CLIENT_DISCONNECT_ERRORS,
@@ -91,6 +93,11 @@ def make_simulator_proxy_server(
             runtime_root=manager.runtime_root,
         )
     )
+    ai_harness = PolarAiHarness(
+        role="simulator",
+        self_base_url=f"http://127.0.0.1:{int(server_address[1]) or 18710}",
+        runtime_root=manager.runtime_root,
+    )
 
     def _require_iec104_host() -> Any:
         if iec104_host is None or not getattr(iec104_host, "available", False):
@@ -126,6 +133,10 @@ def make_simulator_proxy_server(
             "/api/drills/sessions/sample",
             "/api/drills/sessions/delete",
             "/api/drills/trainee/checkin",
+            "/api/ai/config",
+            "/api/ai/chat",
+            "/api/ai/approve",
+            "/api/ai/sessions/reset",
         }
 
         def log_request(self, code: int | str = "-", size: int | str = "-") -> None:
@@ -280,6 +291,8 @@ def make_simulator_proxy_server(
                     if not raw_rtu.isdigit():
                         raise ValueError("请指定有效的 rtu_id")
                     self._send_json(host.export_channel_efile(int(raw_rtu)))
+                elif path == "/api/ai/config":
+                    self._send_json(ai_harness.get_public_config())
                 elif path in {"/manual", "/manual/", "/manual/download/html", "/manual/download/pdf"}:
                     is_pdf = path == "/manual/download/pdf"
                     is_download = path in {"/manual/download/html", "/manual/download/pdf"}
@@ -538,6 +551,28 @@ def make_simulator_proxy_server(
                     return
                 elif path == "/api/drills/trainee/checkin":
                     res = drills.checkin_trainee(payload)
+                    self._send_json(res)
+                    return
+                elif path == "/api/ai/config":
+                    self._send_json(ai_harness.update_config(payload))
+                    return
+                elif path == "/api/ai/chat":
+                    res = ai_harness.chat(
+                        message=str(payload.get("message") or ""),
+                        session_id=str(payload.get("session_id") or "") or None,
+                        context=payload.get("context") if isinstance(payload.get("context"), Mapping) else {},
+                    )
+                    self._send_json(res)
+                    return
+                elif path == "/api/ai/approve":
+                    res = ai_harness.approve(
+                        approval_id=str(payload.get("approval_id") or ""),
+                        decision=str(payload.get("decision") or ""),
+                    )
+                    self._send_json(res)
+                    return
+                elif path == "/api/ai/sessions/reset":
+                    res = ai_harness.reset_session(str(payload.get("session_id") or "") or None)
                     self._send_json(res)
                     return
                 elif path.startswith("/api/rtus/"):
@@ -971,7 +1006,9 @@ def make_simulator_proxy_server(
             super().server_close()
 
     server = ManagedSimulatorProxyServer(server_address, SimulatorProxyHandler)
+    ai_harness.self_base_url = f"http://127.0.0.1:{server.server_port}"
     server.cluster_manager = manager  # type: ignore[attr-defined]
     server.iec104_host = iec104_host  # type: ignore[attr-defined]
     server.drill_manager = drills  # type: ignore[attr-defined]
+    server.ai_harness = ai_harness  # type: ignore[attr-defined]
     return server

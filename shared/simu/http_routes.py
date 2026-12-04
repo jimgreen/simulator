@@ -22,6 +22,7 @@ from urllib.parse import parse_qs, quote, urlencode, urljoin, urlparse, urlunpar
 from urllib.request import Request
 
 try:
+    from .ai_harness import PolarAiHarness
     from .command_frame import command_payload_signature
     from .definition_editing import DefinitionRevisionConflict
     from .device_runtime_frame import (
@@ -75,6 +76,7 @@ try:
         strip_trainee_truth_from_snapshot,
     )
 except ImportError:  # pragma: no cover - legacy direct-module compatibility.
+    from simu.ai_harness import PolarAiHarness
     from simu.command_frame import command_payload_signature
     from simu.definition_editing import DefinitionRevisionConflict
     from simu.device_runtime_frame import (
@@ -369,6 +371,7 @@ class _ServerContext:
     direct_simulator_ui: bool
     static_cache: StaticAssetCache
     response_cache: EncodedResponseCache
+    ai_harness: Optional[PolarAiHarness] = None
 
     def captured_service_is_current(self, target: PolarMicrogridSimulator) -> bool:
         if hasattr(self.service, "service_for"):
@@ -414,6 +417,9 @@ class PolarMicrogridHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         try:
             path = urlparse(self.path).path
+            if path.startswith("/api/ai/"):
+                self._handle_ai_get(path)
+                return
             if path == EXTERNAL_REALTIME_INPUTS_PATH and self._ctx.role != "simulator":
                 self._handle_api_get()
                 return
@@ -517,6 +523,9 @@ class PolarMicrogridHandler(BaseHTTPRequestHandler):
             if path == RENEWABLE_CONTROL_PATH and self._ctx.role == "trainee":
                 self._handle_api_post()
                 mutated_successfully = True
+                return
+            if path.startswith("/api/ai/"):
+                self._handle_ai_post(path)
                 return
             if (
                 self.path.startswith("/api/")
@@ -2580,6 +2589,50 @@ class PolarMicrogridHandler(BaseHTTPRequestHandler):
         else:
             raise JsonApiError(404, f"Unknown API route: {path}")
 
+    def _handle_ai_get(self, path: str) -> None:
+        harness = self._ctx.ai_harness
+        if harness is None:
+            raise JsonApiError(404, f"AI assistant is not enabled for route: {path}")
+        if path == "/api/ai/config":
+            self._send_json(harness.get_public_config())
+            return
+        raise JsonApiError(404, f"Unknown AI route: {path}")
+
+    def _handle_ai_post(self, path: str) -> None:
+        harness = self._ctx.ai_harness
+        if harness is None:
+            raise JsonApiError(404, f"AI assistant is not enabled for route: {path}")
+        payload = self._read_json_body()
+        try:
+            if path == "/api/ai/config":
+                self._send_json(harness.update_config(payload))
+                return
+            if path == "/api/ai/chat":
+                res = harness.chat(
+                    message=str(payload.get("message") or ""),
+                    session_id=str(payload.get("session_id") or "") or None,
+                    context=payload.get("context") if isinstance(payload.get("context"), Mapping) else {},
+                )
+                self._send_json(res)
+                return
+            if path == "/api/ai/approve":
+                res = harness.approve(
+                    approval_id=str(payload.get("approval_id") or ""),
+                    decision=str(payload.get("decision") or ""),
+                )
+                self._send_json(res)
+                return
+            if path == "/api/ai/sessions/reset":
+                self._send_json(harness.reset_session(str(payload.get("session_id") or "") or None))
+                return
+            raise JsonApiError(404, f"Unknown AI route: {path}")
+        except KeyError as exc:
+            raise JsonApiError(404, str(exc).strip("'\"")) from exc
+        except ValueError as exc:
+            raise JsonApiError(400, str(exc)) from exc
+        except RuntimeError as exc:
+            raise JsonApiError(502, str(exc)) from exc
+
     def _read_json_body(self) -> Mapping[str, Any]:
         path = urlparse(self.path).path
         max_bytes = UPLOAD_MAX_JSON_BYTES if path in UPLOAD_POST_PATHS else DEFAULT_MAX_JSON_BYTES
@@ -2743,6 +2796,17 @@ def make_http_server(
             receive_status_provider=exchange.receive_status,
             command_sink=exchange.submit_commands,
         )
+    runtime_root = (
+        getattr(service, "runtime_root", None)
+        or getattr(service, "data_dir", None)
+        or (Path.cwd() / "runtime")
+    )
+    ai_harness = PolarAiHarness(
+        role=normalized_role,
+        self_base_url=f"http://127.0.0.1:{int(server_address[1]) or (18720 if normalized_role == 'trainee' else 18710)}",
+        runtime_root=Path(runtime_root),
+        peer_base_url=normalized_sim_url,
+    )
     context = _ServerContext(
         service=service,
         role=normalized_role,
@@ -2753,5 +2817,9 @@ def make_http_server(
         direct_simulator_ui=bool(direct_simulator_ui),
         static_cache=StaticAssetCache(),
         response_cache=EncodedResponseCache(),
+        ai_harness=ai_harness,
     )
-    return ManagedThreadingHTTPServer(server_address, context)
+    srv = ManagedThreadingHTTPServer(server_address, context)
+    ai_harness.self_base_url = f"http://127.0.0.1:{srv.server_port}"
+    srv.ai_harness = ai_harness  # type: ignore[attr-defined]
+    return srv

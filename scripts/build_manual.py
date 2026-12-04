@@ -256,6 +256,12 @@ def build_manual_html() -> str:
         "左侧栏收起成图标条后的浮出菜单（深色科幻皮肤）",
         "侧栏收窄到 56px 后只留图标，鼠标移上去就在旁边弹出同一组的所有页面，点一下直接跳转。",
     )
+    fig_ux_ai_drawer = figure_block(
+        "ux_ai_assistant_drawer",
+        "图 4-2",
+        "双端内置 DeepSeek + Harness 实用化 AI 助手弹窗（精密暗黑皮肤）",
+        "点击顶栏「AI 助手」或按 Ctrl+I 即可在右侧展开非阻塞抽屉，支持角色快捷巡检、DeepSeek 多轮工具调用、可折叠 Harness 执行轨迹、高危控机人工审批卡片及直达关联页面。",
+    )
     fig_sim_01 = figure_block(
         "sim_01_screen",
         "图 5-1",
@@ -1357,6 +1363,7 @@ def build_manual_html() -> str:
         <li><a class="toc-l2" href="#sec4-1">4.1 顶部工具栏按钮说明</a></li>
         <li><a class="toc-l2" href="#sec4-2">4.2 左侧导航栏的 6 个顺手功能</a></li>
         <li><a class="toc-l2" href="#sec4-3">4.3 皮肤、语言与 Ctrl+K 快捷搜索</a></li>
+        <li><a class="toc-l2" href="#sec4-4">4.4 AI 助手弹窗（DeepSeek + Harness）</a></li>
 
         <li><a class="toc-l1" href="#ch5">第 5 章 教员端（模拟台）11 项功能详解</a></li>
         <li><a class="toc-l2" href="#sec5-1">5.1 大屏主画面与天气工况注入</a></li>
@@ -1412,10 +1419,10 @@ def build_manual_html() -> str:
       <!-- 封面（A4 独立第 1 页） -->
       <section class="cover-card">
         <div class="cover-main">
-          <span class="cover-kicker">软件说明书与实操教程 · V2.9 · A4 标准印刷版</span>
+          <span class="cover-kicker">软件说明书与实操教程 · V2.10 · A4 标准印刷版</span>
           <h1>极地微电网仿真与智能调控系统<br/>使用说明书</h1>
           <p class="cover-subtitle">
-            面向南极秦岭站等极地孤岛微电网编写。本书把教员端（模拟台）和学员端（调控台）的每一个页面、每一个关键按钮、怎么配置启动、怎么双端联调、怎么组织多学员分组演练与自动打分、怎么通过标准 MCP（Streamable HTTP）服务开放给 AI 调用以及 9 个常见实操案例都讲明白，配了 23 张真实运行截图，照着就能上手。正文与下载 PDF 均按标准 A4 纵向（210mm × 297mm）版心排版，支持直接双面打印装订。
+            面向南极秦岭站等极地孤岛微电网编写。本书把教员端（模拟台）和学员端（调控台）的每一个页面、每一个关键按钮、怎么配置启动、怎么双端联调、怎么组织多学员分组演练与自动打分、怎么使用内置 DeepSeek + Harness AI 助手弹窗及 MCP（Streamable HTTP）服务开放给 AI 调用以及 9 个常见实操案例都讲明白，配了 24 张真实运行截图，照着就能上手。正文与下载 PDF 均按标准 A4 纵向（210mm × 297mm）版心排版，支持直接双面打印装订。
           </p>
           <div class="meta-grid">
             <div class="meta-box"><span>教员端 / 学员端网址</span><strong>:18710 / :18720</strong></div>
@@ -1430,8 +1437,8 @@ def build_manual_html() -> str:
           </div>
         </div>
         <div class="cover-print-footer">
-          <span>极地微电网仿真与智能调控系统 · 软件说明书（V2.9）</span>
-          <span>印制规格：ISO 216 A4（210mm × 297mm）· 含 23 张实机截图、9 个实操示例与 MCP 接入规范</span>
+          <span>极地微电网仿真与智能调控系统 · 软件说明书（V2.10）</span>
+          <span>印制规格：ISO 216 A4（210mm × 297mm）· 含 24 张实机截图、9 个实操示例、AI 助手与 MCP 规范</span>
         </div>
       </section>
 
@@ -1469,6 +1476,7 @@ def build_manual_html() -> str:
               <li>4.1 顶部工具栏按钮说明</li>
               <li>4.2 左侧导航栏的 6 个顺手功能</li>
               <li>4.3 皮肤、语言与 Ctrl+K 快捷搜索</li>
+              <li>4.4 AI 助手弹窗（DeepSeek + Harness）</li>
             </ul>
           </div>
           <div class="print-toc-group">
@@ -1730,6 +1738,7 @@ python -X utf8 trainee/run.py</code></pre>
           <li><strong>模型下拉胶囊</strong>（如 <code>IEEE118 · 日仿真</code> / <code>新模型 · 接收中</code>）：鼠标放上去或点开，可以切模型、打开「模型管理」、选仿真尺度；学员端在这里点「模型初始化」和「启动接收」。</li>
           <li><strong>时钟胶囊</strong>（如 <code>00:10:00 · x60</code>）：显示仿真跑到了几点、加速了几倍。教员端鼠标移上去会出现启动、暂停、停止、单步、减速、加速按钮。</li>
           <li><strong>显示与工具胶囊</strong>（带彩色圆点和语言字样）：里面集中放了日/夜切换、中/英/俄语言切换、14 套界面皮肤色卡、左栏「内嵌/悬浮」切换，以及实时接口耗时（毫秒数）。</li>
+          <li><strong>「AI 助手」胶囊</strong>（快捷键 <code>Ctrl + I</code>）：点击立即在右侧展开基于 DeepSeek + Harness 的智能值班副驾，不遮挡左侧主画面，支持实时巡检、告警分析与带高危审批的代操作。</li>
           <li><strong>「说明书」胶囊</strong>：点开或悬停有三个选项——<strong>在线阅读说明书</strong>、<strong>下载 HTML 版</strong>、<strong>下载 PDF 版</strong>，随时查阅或发给同事。</li>
           <li><strong>最右侧「全屏」图标</strong>：投大屏演示时点一下全屏，按键盘 <code>Esc</code> 退出。</li>
         </ul>
@@ -1758,6 +1767,18 @@ python -X utf8 trainee/run.py</code></pre>
           <li><strong>14 套皮肤随便换</strong>：白天办公推荐「极简明亮」「极地冰蓝」「护眼暖纸」，晚上盯盘或大屏演示推荐「精密暗黑」「深海工业蓝」「科幻 · 电光青」，所有表格、曲线和接线图都会跟着换色。</li>
           <li><strong>中 / 英 / 俄三语切换</strong>：在顶栏「显示与工具」里切换，适合国际科考交流演示。</li>
           <li><strong><code>Ctrl + K</code> 快捷搜索</strong>：页面多懒得找时，直接按 <code>Ctrl + K</code>，打几个字就能跳页面、搜设备（回车直接跳接线图并居中定位该设备）、切皮肤或下载本说明书。</li>
+        </ul>
+
+        <h3 id="sec4-4">4.4 AI 助手弹窗（DeepSeek + Harness 智能值班副驾）</h3>
+        <p>
+          <strong>干什么用：</strong>教员端和学员端都内置了一套真正“能看实时数据、能定位告警、能按安全门控代操作”的工程 AI 助手。点击顶栏<strong>「AI 助手」</strong>按钮或随时按 <code>Ctrl + I</code>，即在窗口右侧展开非阻塞抽屉（支持标准 <code>460px</code> 与宽屏 <code>700px</code> 切换），边看接线图和大屏曲线边让 AI 协同值班。
+        </p>
+        {fig_ux_ai_drawer}
+        <ul>
+          <li><strong>自动感知上下文与角色隔离</strong>：抽屉顶部实时显示当前绑定的电网模型和所在页面；教员端自动开放 <code>polar_sim_*</code> / <code>polar_drill_*</code> / <code>polar_scada104_*</code> 工具集，学员端严格隔离仅开放 <code>polar_trainee_*</code> 工具集，不会越权串台。</li>
+          <li><strong>DeepSeek 模型配置与本地无密钥兜底</strong>：点右上角「配置」即可就地填写 DeepSeek API Key（亦支持环境变量 <code>DEEPSEEK_API_KEY</code>）、切换 <code>deepseek-chat</code>（极速工具调用）或 <code>deepseek-reasoner</code>（带可折叠思考链）、设置审批策略并一键「测试连接」；密钥保存在运行态本地文件且接口只回显脱敏掩码。即使暂未填写密钥，点击顶部快捷芯片（如「巡检当前模型」「排查越限告警」「联调诊断」）也能通过本地 Harness 直接读取真实接口给出实时简报。</li>
+          <li><strong>透明的 Harness 工具轨迹与高危审批门控</strong>：AI 每调用一步工具都会记录在可折叠的「Harness 工具轨迹」卡片中（含只读/写操作/高危控机徽标、耗时与精简 JSON）。只读查询自动多步完成；凡涉及启停时钟、下发遥控/遥调、注入故障、开考/收卷、切闭环控机等高危动作，Harness 会自动挂起并弹出<strong>高危审批卡片</strong>，必须由值班员核对参数后点击红色「确认执行」才会真正落盘执行并刷新页面，点「拒绝」则安全取消。</li>
+          <li><strong>一键联动跳页</strong>：诊断或操作完成后，气泡底部会自动附带相关页面直达按钮（如「前往 接线图」「前往 电网模型」「前往 新能源控制」），点一下直接切页定位。</li>
         </ul>
       </article>
 
@@ -2212,6 +2233,8 @@ python -X utf8 trainee/run.py</code></pre>
               <tr><td>双端通用</td><td><code>GET /manual/download/html</code></td><td>直接下载离线版 HTML 说明书</td></tr>
               <tr><td>双端通用</td><td><code>GET /manual/download/pdf</code></td><td>直接下载 PDF 版说明书</td></tr>
               <tr><td>双端通用</td><td><code>GET /api/health</code></td><td>检查服务活没活着</td></tr>
+              <tr><td>双端通用</td><td><code>GET / POST /api/ai/config</code></td><td>读取/保存脱敏 DeepSeek 配置、审批策略与一键连通测试</td></tr>
+              <tr><td>双端通用</td><td><code>POST /api/ai/chat</code> / <code>/api/ai/approve</code></td><td>发起 DeepSeek + Harness 多轮工具对话或审批挂起的高危控机操作</td></tr>
               <tr><td>教员端</td><td><code>GET /api/models</code></td><td>查所有模型列表、端口和运行状态</td></tr>
               <tr><td>教员端</td><td><code>POST /api/simulator-services/start</code></td><td>启动某个模型子服务（如 <code>{{"model": "IEEE118"}}</code>）</td></tr>
               <tr><td>教员端</td><td><code>GET /api/simulator104/service</code></td><td>查当前模型绑定的 IEC 104 通道与进程状态</td></tr>
@@ -2239,6 +2262,7 @@ python -X utf8 trainee/run.py</code></pre>
             </thead>
             <tbody>
               <tr><td><code>Ctrl + K</code> / <code>⌘ + K</code></td><td>任意页面</td><td>打开快捷搜索框（跳页面、找设备、切皮肤/语言、下说明书）</td></tr>
+              <tr><td><code>Ctrl + I</code> / <code>⌘ + I</code></td><td>任意页面</td><td>一键展开或收起右侧「AI 助手（DeepSeek + Harness）」弹窗</td></tr>
               <tr><td><code>Alt + 1</code> ~ <code>Alt + 0</code></td><td>任意页面</td><td>直接切左侧菜单第 1 到第 10 个页面</td></tr>
               <tr><td><code>Alt + ↑</code> / <code>Alt + ↓</code></td><td>光标在左侧菜单项上</td><td>上下调当前菜单项的排序并自动保存</td></tr>
               <tr><td><code>?</code></td><td>不在输入框打字时</td><td>弹出快捷键速查表</td></tr>
@@ -2333,7 +2357,7 @@ python -X utf8 -m unittest simulator.tests.test_mcp_server -v</code></pre>
           <li><strong>控得住</strong>：学员端新能源控制打通了“开环试算 → 策略核对 → 闭环自动下发 → 实线/虚线同图跟踪”的完整闭环，在暴风雪切出、极夜低光、设备跳闸等恶劣工况下都能自动兜底。</li>
           <li><strong>考得准</strong>：内置「演练考核」引擎，教员可出故障考题、为多学员小组一键克隆隔离模型并同步开考，自动统计恢复供电耗时、越限次数、弃风弃光率和耗油量，直接生成排名和可打印成绩单。</li>
           <li><strong>用得顺</strong>：纯浏览器操作免装客户端，界面高密度不浪费屏幕，侧边栏支持折叠、浮出菜单、拖宽和排序，配齐 14 套皮肤、三语切换以及本手册的在线阅读、标准 A4 直接打印和 HTML/PDF 一键下载。</li>
-          <li><strong>AI 接得上</strong>：内置独立 <code>mcp_server/</code> 标准 MCP 服务（默认 Streamable HTTP <code>/mcp</code> 与 <code>/api/mcp</code>），将 33 项核心能力按模块前缀与安全等级清晰封装，并通过 <code>simulator/tests/test_mcp_server.py</code> 自动化验收，可直接接入大模型智能体执行诊断、演练编排与辅助调度。</li>
+          <li><strong>AI 接得上、用得顺</strong>：既在教员端与学员端内置了基于 DeepSeek + Harness 的实用化 AI 助手弹窗（<code>Ctrl+I</code> 唤起、只读自动巡检、高危控机人工审批、工具轨迹透明可查），也提供独立 <code>mcp_server/</code> 标准 MCP 服务（默认 Streamable HTTP <code>/mcp</code> 与 <code>/api/mcp</code>，33 项分级工具），并通过 Python 3.11+ 统一依赖（<code>pyproject.toml</code> / <code>requirements.txt</code>）与自动化单测全量验证。</li>
         </ul>
 
         <h3 id="sec9-2">9.2 给不同角色的一线使用建议</h3>
@@ -2364,7 +2388,7 @@ python -X utf8 -m unittest simulator.tests.test_mcp_server -v</code></pre>
           <li><strong>细化低温热管理与设备老化模型</strong>：进一步把极寒环境下的蓄电池保温能耗、电解槽冷启动预热时间和柴油机启停寿命折损纳入模型，让长期经济性评估更精确。</li>
         </ul>
         <div class="callout is-ok">
-          <strong>文档维护说明：</strong>本说明书由仓库内脚本 <code>scripts/build_manual.py</code> 自动生成，按标准 A4 纵向（210mm × 297mm）排版，内含全部 23 张实机截图与 2 张架构图。后续如果软件新增了页面或按钮，只要更新截图和脚本说明并重新跑一遍构建命令，在线 A4 版、HTML 下载版和 A4 PDF 打印版就会同步保持最新。
+          <strong>文档维护说明：</strong>本说明书由仓库内脚本 <code>scripts/build_manual.py</code> 自动生成，按标准 A4 纵向（210mm × 297mm）排版，内含全部 24 张实机截图与 2 张架构图。后续如果软件新增了页面或按钮，只要更新截图和脚本说明并重新跑一遍构建命令，在线 A4 版、HTML 下载版和 A4 PDF 打印版就会同步保持最新。
         </div>
       </article>
     </main>
