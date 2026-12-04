@@ -597,10 +597,10 @@ def build_manual_html() -> str:
       box-shadow: var(--shadow);
     }}
     .toc-heading {{
-      font-size: 11.5px;
-      font-weight: 700;
-      letter-spacing: 0.05em;
-      color: var(--muted);
+      font-size: 13px;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      color: var(--ink);
       padding: 2px 8px 8px;
       border-bottom: 1px solid var(--line);
       margin-bottom: 8px;
@@ -615,23 +615,45 @@ def build_manual_html() -> str:
     }}
     .toc-list a {{
       display: block;
-      padding: 5px 8px;
+      padding: 4px 8px;
       border-radius: 7px;
       color: var(--ink-soft);
       text-decoration: none;
       font-size: 12.5px;
-      line-height: 1.38;
+      line-height: 1.4;
       border-left: 2px solid transparent;
       transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
     }}
     .toc-list a.toc-l1 {{
+      font-size: 14px;
       font-weight: 700;
+      line-height: 1.38;
       color: var(--ink);
-      margin-top: 6px;
+      padding: 6px 8px;
+      margin-top: 10px;
+      border-bottom: 1px dashed var(--line);
+      border-radius: 7px 7px 2px 2px;
+    }}
+    .toc-list li:first-child a.toc-l1 {{
+      margin-top: 0;
     }}
     .toc-list a.toc-l2 {{
-      padding-left: 18px;
-      font-size: 12px;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--ink-soft);
+      padding: 4px 8px 4px 18px;
+      margin-left: 4px;
+      border-left: 1.5px solid var(--line);
+      border-radius: 0 7px 7px 0;
+    }}
+    .toc-list a.toc-l3 {{
+      font-size: 11.5px;
+      font-weight: 400;
+      color: var(--muted);
+      padding: 3px 8px 3px 30px;
+      margin-left: 4px;
+      border-left: 1.5px solid var(--line);
+      border-radius: 0 6px 6px 0;
     }}
     .toc-list a:hover {{
       background: var(--accent-soft);
@@ -1180,9 +1202,10 @@ def build_manual_html() -> str:
         margin: 0 0 5mm !important;
         padding-bottom: 2.5mm !important;
         border-bottom: 1.5pt solid #0284c7 !important;
-        font-size: 16pt !important;
+        font-size: 17pt !important;
+        font-weight: 800 !important;
         color: #0f172a !important;
-        letter-spacing: 0.04em;
+        letter-spacing: 0.06em;
       }}
       .print-toc-grid {{
         columns: 2;
@@ -1191,25 +1214,35 @@ def build_manual_html() -> str:
       .print-toc-group {{
         break-inside: avoid;
         page-break-inside: avoid;
-        margin-bottom: 3.6mm;
+        margin-bottom: 3.4mm;
       }}
       .print-toc-ch {{
-        font-size: 9.6pt;
+        font-size: 11pt;
         font-weight: 700;
         color: #0f172a;
-        padding: 1.2mm 0;
+        padding: 1mm 0 1mm 2.2mm;
+        border-left: 2pt solid #0284c7;
         border-bottom: 0.5pt dashed #cbd5e1;
-        margin-bottom: 1mm;
+        margin-bottom: 1.2mm;
+        line-height: 1.35;
       }}
       .print-toc-group ul {{
         list-style: none;
         margin: 0;
-        padding: 0 0 0 3mm;
+        padding: 0 0 0 3.6mm;
       }}
       .print-toc-group li {{
-        font-size: 8.4pt;
+        font-size: 8.8pt;
+        font-weight: 500;
         line-height: 1.48;
         color: #334155;
+      }}
+      .print-toc-group li.print-toc-l3 {{
+        font-size: 7.8pt;
+        font-weight: 400;
+        padding-left: 3.2mm;
+        color: #64748b;
+        line-height: 1.42;
       }}
       .chapter-card,
       html[data-layout="a4"] .chapter-card {{
@@ -1363,7 +1396,7 @@ def build_manual_html() -> str:
         <li><a class="toc-l2" href="#sec4-1">4.1 顶部工具栏按钮说明</a></li>
         <li><a class="toc-l2" href="#sec4-2">4.2 左侧导航栏的 6 个顺手功能</a></li>
         <li><a class="toc-l2" href="#sec4-3">4.3 皮肤、语言与 Ctrl+K 快捷搜索</a></li>
-        <li><a class="toc-l2" href="#sec4-4">4.4 AI 助手弹窗（DeepSeek + Harness）</a></li>
+        <li><a class="toc-l2" href="#sec4-4">4.4 AI 助手工作台（DeepSeek + Harness V3）</a></li>
 
         <li><a class="toc-l1" href="#ch5">第 5 章 教员端（模拟台）11 项功能详解</a></li>
         <li><a class="toc-l2" href="#sec5-1">5.1 大屏主画面与天气工况注入</a></li>
@@ -1419,7 +1452,7 @@ def build_manual_html() -> str:
       <!-- 封面（A4 独立第 1 页） -->
       <section class="cover-card">
         <div class="cover-main">
-          <span class="cover-kicker">软件说明书与实操教程 · V2.11 · A4 标准印刷版</span>
+          <span class="cover-kicker">软件说明书与实操教程 · V2.12 · A4 标准印刷版</span>
           <h1>极地微电网仿真与智能调控系统<br/>使用说明书</h1>
           <p class="cover-subtitle">
             面向南极秦岭站等极地孤岛微电网编写。本书把教员端（模拟台）和学员端（调控台）的每一个页面、每一个关键按钮、怎么配置启动、怎么双端联调、怎么组织多学员分组演练与自动打分、怎么使用内置 DeepSeek + Harness AI 工作台（含自由缩放、历史管理、独立结果页、指令排队/插队/中止及 50+ 人并发隔离）与 MCP（Streamable HTTP）服务以及 9 个常见实操案例都讲明白，配了 24 张真实运行截图，照着就能上手。正文与下载 PDF 均按标准 A4 纵向（210mm × 297mm）版心排版，支持直接双面打印装订。
@@ -1437,7 +1470,7 @@ def build_manual_html() -> str:
           </div>
         </div>
         <div class="cover-print-footer">
-          <span>极地微电网仿真与智能调控系统 · 软件说明书（V2.11）</span>
+          <span>极地微电网仿真与智能调控系统 · 软件说明书（V2.12）</span>
           <span>印制规格：ISO 216 A4（210mm × 297mm）· 含 24 张实机截图、9 个实操示例、AI 工作台 V3 与 MCP 规范</span>
         </div>
       </section>
@@ -1476,7 +1509,7 @@ def build_manual_html() -> str:
               <li>4.1 顶部工具栏按钮说明</li>
               <li>4.2 左侧导航栏的 6 个顺手功能</li>
               <li>4.3 皮肤、语言与 Ctrl+K 快捷搜索</li>
-              <li>4.4 AI 助手弹窗（DeepSeek + Harness）</li>
+              <li>4.4 AI 助手工作台（DeepSeek + Harness V3）</li>
             </ul>
           </div>
           <div class="print-toc-group">
@@ -1753,7 +1786,7 @@ python -X utf8 trainee/run.py</code></pre>
             <tbody>
               <tr><td><strong>滑动选中条</strong></td><td>点击切换任意页面</td><td>左侧的蓝色/青色亮条和背景框会平滑滑到新选中的页面，一眼就知道自己在哪。</td></tr>
               <tr><td><strong>收起成图标条</strong></td><td>点左下角「收起侧栏」</td><td>左栏从 <code>196px</code> 缩成 <code>56px</code> 只留图标，给右边腾出宽屏空间；图标原地不动不乱跳，右边图表自动重画适应宽度。</td></tr>
-              <tr><td><strong>分组折叠</strong></td><td>点「监控概览 / 运行控制 / 模型系统」标题</td><td>平时只看某几页时，可以把不常用的分组先折起来。</td></tr>
+              <tr><td><strong>分组折叠与多级字号层次</strong></td><td>点「监控概览 / 运行控制 / 模型系统」标题</td><td>平时只看某几页时可先折叠分组；一级分组标题（<code>13.5px</code> 加粗）与二级页面菜单（<code>12px</code> 内缩 + 左引导竖线）字号梯度分明，展开态与浮出菜单均一眼分清层级。本说明书在线目录（<code>14px / 12.5px / 11.5px</code>）与 A4 印刷目录（<code>11pt / 8.8pt / 7.8pt</code>）同样按阶梯字号排版。</td></tr>
               <tr><td><strong>折叠态浮出菜单</strong></td><td>收起侧栏后，鼠标悬停任意图标</td><td>图标右边马上弹出这一组所有页面的名字和图标，直接点就能跳过去，不用先把侧栏展开。</td></tr>
               <tr><td><strong>拖边缘改宽度</strong></td><td>把鼠标移到左栏右边缘拖动 / 双击边缘</td><td>可以在 <code>156px–320px</code> 之间随便拖宽拖窄，嫌长英文/俄文显示不全可以拖宽一点；<strong>双击边缘立刻恢复默认宽度</strong>。</td></tr>
               <tr><td><strong>自定义菜单顺序</strong></td><td>鼠标移到菜单项右侧按住 6 个小点拖动，或选中后按 <code>Alt+↑/↓</code></td><td>可以把你最常用的页面（比如「新能源控制」或「IEC 104 联动」）挪到最顺手的位置。</td></tr>

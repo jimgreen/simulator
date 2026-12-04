@@ -3258,13 +3258,15 @@ body.is-ux-col-resizing #appSidebar.app-sidebar {
 #appSidebar[data-ux-modern-sidebar-bound="true"] .page-nav button[data-nav-page] {
   position: relative;
   z-index: 1;
-  height: 34px !important;
-  min-height: 34px !important;
-  padding: 0 8px 0 13px !important;
+  height: 32px !important;
+  min-height: 32px !important;
+  padding: 0 8px 0 20px !important;
   justify-content: flex-start !important;
-  gap: 10px !important;
-  font-size: 13px !important;
-  border-radius: 10px !important;
+  gap: 8px !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  color: color-mix(in srgb, var(--ink) 86%, var(--muted)) !important;
+  border-radius: 8px !important;
   border: 1px solid transparent !important;
   background: transparent !important;
   box-shadow: none !important;
@@ -3316,39 +3318,44 @@ body.is-ux-col-resizing #appSidebar.app-sidebar {
 
 #appSidebar .ux-acc-header {
   width: 100% !important;
-  height: 24px !important;
-  min-height: 24px !important;
-  padding: 0 8px 0 10px !important;
-  margin: 0 !important;
+  height: 28px !important;
+  min-height: 28px !important;
+  padding: 0 8px 0 8px !important;
+  margin: 4px 0 1px !important;
   display: inline-flex !important;
   align-items: center !important;
   justify-content: flex-start !important;
-  gap: 5px !important;
+  gap: 6px !important;
   border: 0 !important;
   border-radius: 7px !important;
   background: transparent !important;
   box-shadow: none !important;
-  color: var(--muted) !important;
-  font-size: 11px !important;
-  font-weight: 600 !important;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  color: var(--ink) !important;
+  font-size: 13.5px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.01em;
+  text-transform: none;
   cursor: pointer;
   user-select: none;
-  opacity: 0.82;
+  opacity: 0.96;
   transition: opacity 150ms ease, color 150ms ease, background-color 150ms ease !important;
+}
+
+#appSidebar .ux-acc-group:first-of-type .ux-acc-header {
+  margin-top: 0 !important;
 }
 
 #appSidebar .ux-acc-header:hover {
   opacity: 1;
-  color: var(--ink) !important;
+  color: var(--teal) !important;
   background: color-mix(in srgb, var(--surface-subtle) 70%, transparent) !important;
 }
 
 #appSidebar .ux-acc-caret {
-  width: 11px;
-  height: 11px;
-  flex: 0 0 11px;
+  width: 12px;
+  height: 12px;
+  flex: 0 0 12px;
+  color: var(--muted);
   transition: transform 180ms cubic-bezier(0.2, 0, 0, 1);
 }
 
@@ -3376,11 +3383,24 @@ body.is-ux-col-resizing #appSidebar.app-sidebar {
 }
 
 #appSidebar .ux-acc-inner {
+  position: relative;
   min-height: 0;
   overflow: hidden;
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+:root:not([data-sidebar-collapsed="true"]) #appSidebar .ux-acc-inner::before,
+:root[data-sidebar-mode="overlay"] #appSidebar .ux-acc-inner::before {
+  content: "";
+  position: absolute;
+  left: 13px;
+  top: 4px;
+  bottom: 6px;
+  width: 1px;
+  background: color-mix(in srgb, var(--line-strong) 75%, transparent);
+  pointer-events: none;
 }
 
 /* ② 折叠图标轨态：图标锁定左起 19px 零跳动，文字平滑渐隐，分组头收敛为细分割线 */
@@ -3497,13 +3517,13 @@ body.is-ux-col-resizing #appSidebar.app-sidebar {
 }
 
 .ux-flyout-head {
-  padding: 4px 8px 6px;
+  padding: 5px 9px 7px;
   margin-bottom: 4px;
   border-bottom: 1px solid var(--line);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  color: var(--muted);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--ink);
   white-space: nowrap;
 }
 
@@ -3516,20 +3536,20 @@ body.is-ux-col-resizing #appSidebar.app-sidebar {
 .ux-sidebar-flyout .ux-flyout-item {
   width: 100% !important;
   min-width: 0 !important;
-  height: 32px !important;
-  min-height: 32px !important;
-  padding: 0 9px !important;
+  height: 30px !important;
+  min-height: 30px !important;
+  padding: 0 9px 0 12px !important;
   margin: 0 !important;
   display: inline-flex !important;
   align-items: center !important;
   justify-content: flex-start !important;
-  gap: 9px !important;
+  gap: 8px !important;
   border: 1px solid transparent !important;
   border-radius: 8px !important;
   background: transparent !important;
   box-shadow: none !important;
-  color: var(--ink) !important;
-  font-size: 12.5px !important;
+  color: color-mix(in srgb, var(--ink) 88%, var(--muted)) !important;
+  font-size: 12px !important;
   font-weight: 500 !important;
   cursor: pointer;
   white-space: nowrap !important;
