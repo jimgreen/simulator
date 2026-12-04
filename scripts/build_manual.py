@@ -776,6 +776,8 @@ def build_manual_html() -> str:
     .toc-list li[hidden] {{ display: none; }}
 
     .manual-content {{
+      width: 100%;
+      max-width: 100%;
       min-width: 0;
       display: flex;
       flex-direction: column;
@@ -789,6 +791,7 @@ def build_manual_html() -> str:
     }}
     html[data-layout="a4"] .manual-content {{
       width: min(100%, 210mm);
+      max-width: 100%;
       margin: 0 auto;
       gap: 20px;
     }}
@@ -803,6 +806,13 @@ def build_manual_html() -> str:
       border-radius: 6px;
       border: 1px solid var(--line-strong);
       box-shadow: 0 10px 28px -14px rgba(15, 23, 42, 0.16);
+    }}
+    .cover-card,
+    .chapter-card {{
+      width: 100%;
+      max-width: 100%;
+      min-width: 0;
+      overflow-x: hidden;
     }}
     html[data-layout="a4"] .cover-card h1 {{
       font-size: 26px;
@@ -1027,8 +1037,13 @@ def build_manual_html() -> str:
       font-size: 13px;
     }}
 
-    /* 实机截图 */
+    /* 实机截图（严格禁止任何视口或 A4 打印下超宽溢出） */
     .manual-figure {{
+      width: 100%;
+      max-width: 100%;
+      min-width: 0;
+      box-sizing: border-box;
+      overflow: hidden;
       margin: 16px 0 22px;
       padding: 12px;
       border-radius: 12px;
@@ -1037,21 +1052,31 @@ def build_manual_html() -> str:
       break-inside: avoid;
       page-break-inside: avoid;
     }}
-    .figure-frame {{
+    .figure-frame,
+    .svg-wrap {{
+      width: 100%;
+      max-width: 100%;
+      min-width: 0;
+      box-sizing: border-box;
       overflow: hidden;
       border-radius: 8px;
+    }}
+    .figure-frame {{
       border: 1px solid var(--line-strong);
       background: #0b1220;
     }}
     .manual-shot {{
       display: block;
       width: 100%;
+      max-width: 100%;
       height: auto;
+      object-fit: contain;
       cursor: zoom-in;
     }}
     .svg-wrap svg {{
       display: block;
       width: 100%;
+      max-width: 100%;
       height: auto;
     }}
     .manual-figure figcaption {{
@@ -1078,13 +1103,17 @@ def build_manual_html() -> str:
 
     /* 示例教学卡片 */
     .tutorial-box {{
+      width: 100%;
+      max-width: 100%;
+      min-width: 0;
+      box-sizing: border-box;
+      overflow: hidden;
       margin: 18px 0 24px;
       padding: 18px 20px;
       border-radius: 13px;
       background: var(--surface-subtle);
       border: 1px solid var(--line-strong);
       border-top: 3.5px solid var(--accent-2);
-      break-inside: avoid;
     }}
     .tutorial-head {{
       display: flex;
@@ -1388,21 +1417,47 @@ def build_manual_html() -> str:
         orphans: 3;
         widows: 3;
       }}
-      .manual-figure, .tutorial-box, .callout, .feature-card, pre {{
+      .manual-figure, .tutorial-head, .callout, .feature-card, pre {{
         page-break-inside: avoid !important;
         break-inside: avoid !important;
       }}
+      .tutorial-box {{
+        width: 100% !important;
+        max-width: 100% !important;
+        box-sizing: border-box !important;
+        overflow: hidden !important;
+        page-break-inside: auto !important;
+        break-inside: auto !important;
+      }}
       .manual-figure {{
+        width: 100% !important;
+        max-width: 100% !important;
+        box-sizing: border-box !important;
+        overflow: hidden !important;
         margin: 3.5mm 0 4.5mm !important;
         padding: 2.5mm !important;
       }}
-      .manual-shot {{
-        display: block;
-        width: auto !important;
+      .figure-frame,
+      .svg-wrap {{
+        width: 100% !important;
         max-width: 100% !important;
-        max-height: 108mm !important;
+        box-sizing: border-box !important;
+        overflow: hidden !important;
+      }}
+      .manual-shot {{
+        display: block !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        height: auto !important;
+        max-height: 100mm !important;
         margin: 0 auto !important;
         object-fit: contain !important;
+      }}
+      .svg-wrap svg {{
+        display: block !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        height: auto !important;
       }}
       .manual-figure figcaption {{
         font-size: 8.4pt !important;
