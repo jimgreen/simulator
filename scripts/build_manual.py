@@ -250,17 +250,125 @@ def build_manual_html() -> str:
     """构建完整 9 章、通俗直白、离线自包含的软件说明书 HTML。"""
     build_date = datetime.now().strftime("%Y-%m-%d")
 
+    fig_op_4_1 = figure_block(
+        "op_4_1_topbar_popovers",
+        "图 4-1",
+        "顶部工具栏模型下拉胶囊与运行操作浮层",
+        "点击顶栏左上角模型胶囊即可快速切换电网模型、打开模型管理或调整仿真模式；时钟、显示与工具、AI 助手与说明书胶囊依次排布，不遮挡主画布。",
+    )
+    fig_op_4_2 = figure_block(
+        "op_4_2_sidebar_expanded",
+        "图 4-2",
+        "展开态左侧多级导航目录（清晰的字号阶梯与左引导线）",
+        "一级分组标题（13.5px 加粗）与二级页面菜单（12px 内缩 + 左侧引导细线 + 滑动选中条）层次分明，支持分组折叠、拖宽与自定义顺序。",
+    )
     fig_ux_flyout = figure_block(
         "ux_sidebar_flyout_dark",
-        "图 4-1",
-        "左侧栏收起成图标条后的浮出菜单（深色科幻皮肤）",
-        "侧栏收窄到 56px 后只留图标，鼠标移上去就在旁边弹出同一组的所有页面，点一下直接跳转。",
+        "图 4-3",
+        "左侧栏收起为 56px 图标轨后的悬停浮出菜单",
+        "点击「收起侧栏」后仅保留 56px 图标轨，鼠标悬停任意图标即在右侧弹出同组完整菜单（组头 13px 加粗，子项 12px），点击直达。",
+    )
+    fig_op_4_3_theme = figure_block(
+        "op_4_3_theme_lang_panel",
+        "图 4-4",
+        "顶栏「显示与工具」14 套皮肤色卡与中/英/俄三语切换面板",
+        "点击顶栏「显示与工具」胶囊即可一键切换深浅色、14 套专业主题色卡、中/英/俄界面语言及左侧栏内嵌/悬浮模式，并实时查看接口耗时。",
+    )
+    fig_op_4_3_ctrlk = figure_block(
+        "op_4_3_ctrl_k_palette",
+        "图 4-5",
+        "按 Ctrl + K 弹出的全局快捷命令搜索面板",
+        "在任意页面按 Ctrl+K 呼出搜索框，输入关键词即可直跳页面、搜索定位接线图设备、切换皮肤或下载本说明书。",
     )
     fig_ux_ai_drawer = figure_block(
         "ux_ai_assistant_drawer",
-        "图 4-2",
-        "双端内置 DeepSeek + Harness 实用化 AI 工作台 V3（宽屏分屏 + HTML 报告主题跟随）",
-        "点击顶栏「AI 助手」或按 Ctrl+I 展开可自由缩放的 AI 工作台：左栏为可检索/筛选/删除的历史指令栏，中栏为执行步骤卡与日志流，右栏为跟随主画面 14 套皮肤实时换肤的独立 HTML/Markdown 结果页，底部内置等候执行队列、插队（Steer）与中止控制。",
+        "图 4-6",
+        "双端内置 DeepSeek + Harness V3 AI 工作台（宽屏分屏 + HTML 报告主题跟随）",
+        "点击顶栏「AI 助手」或按 Ctrl+I 展开可自由缩放的工作台：左栏为可检索/筛选/删除的历史指令栏，中栏为执行步骤卡与日志流，右栏为跟随主画面 14 套皮肤实时换肤的独立 HTML/Markdown 结果页。",
+    )
+    fig_op_4_4_queue = figure_block(
+        "op_4_4_ai_config_queue",
+        "图 4-7",
+        "AI 工作台 DeepSeek 配置面板与底部等候执行队列托盘",
+        "顶部「配置」面板支持脱敏保存 DeepSeek API Key、Base URL、审批策略与一键测试连接；底部等候执行队列支持自动排队、↳ 插入当前（Steer）、上下移/拖拽调序、撤回编辑与删除队列项。",
+    )
+    fig_op_4_4_light = figure_block(
+        "op_4_4_ai_light_confirm",
+        "图 4-8",
+        "主画面切换「极简明亮」时 AI 工作台与结果页同步换肤及历史删除二次确认",
+        "主画面换肤时 AI 工作台及内嵌 HTML 结果页 iframe 实时同步换色；删除历史指令等高危操作均经模态确认弹窗二次确认，防止误删。",
+    )
+    fig_op_7_1 = figure_block(
+        "op_7_1_model_manager_start",
+        "图 7-1",
+        "示例 1 实操：模型管理弹窗启动模型子服务与右键维护菜单",
+        "在「模型管理」中可一键启动/停止模型子服务，右键模型卡片支持启动、导出定义包、复制克隆、修改与删除。",
+    )
+    fig_op_7_2 = figure_block(
+        "op_7_2_trainee_init_receive",
+        "图 7-2",
+        "示例 2 实操：学员端顶栏模型初始化与启动实时接收操作面板",
+        "点击学员端顶栏模型胶囊，依次点击「模型初始化」拉取教员端最新模型定义，再点「启动接收」即可实时同步教员台时钟与测点。",
+    )
+    fig_op_7_3 = figure_block(
+        "op_7_3_weather_inject_modal",
+        "图 7-3",
+        "示例 3 实操：南极极端气象与工况注入弹窗（「暴风雪切出」预设）",
+        "在大屏主画面点「工况注入」弹出 5 档极地气象预设，选「暴风雪切出」并设持续时长后点击「立即注入」即可触发风机切出与储能/柴发顶载。",
+    )
+    fig_op_7_4 = figure_block(
+        "op_7_4_renewable_control_params",
+        "图 7-4",
+        "示例 4 实操：新能源控制勾选曲线叠加与「控制参数」配置弹窗",
+        "先在「开环」模式下核对储能 SOC 上下限与柴发保底参数，执行单次计算并在左侧勾选新能源/储能/柴发曲线对比实线与虚线，确认后再切「闭环」。",
+    )
+    fig_op_7_5 = figure_block(
+        "op_7_5_renewable_hydrogen",
+        "图 7-5",
+        "示例 5 实操：新能源控制「氢能」页签制氢/燃料电池与储氢压力曲线",
+        "切至「氢能」页签勾选电制氢功率、燃料电池功率与储氢罐压力（MPa），可直观追踪“大风富余制氢 → 无风烧氢顶载”全过程。",
+    )
+    fig_op_7_6_sim = figure_block(
+        "op_7_6_fault_inject_model",
+        "图 7-6",
+        "示例 6 实操（上）：教员端「电网模型 → 故障与模式」设置设备故障",
+        "在教员端「模型系统 → 电网模型 → 故障与模式」中可为任意设备注入停机/跳闸故障或设置量测故障，并随时一键清除。",
+    )
+    fig_op_7_6_trn = figure_block(
+        "op_7_6_trainee_commands_yt",
+        "图 7-7",
+        "示例 6 实操（下）：学员端「控制指令 → 遥调」下发目标值对话框",
+        "在学员端「控制指令 → 遥调」点「调值」打开遥调操作弹窗，输入目标值（支持置 0 / ±10% / 当前量测快捷填充）确认下发并在下方看回执曲线。",
+    )
+    fig_op_7_7 = figure_block(
+        "op_7_7_param_audit",
+        "图 7-8",
+        "示例 7 实操：参数配置表与人工修改撤销/恢复默认操作界面",
+        "在「参数配置」页集中修改仿真与 Web 运行参数，底部提供「撤销修改」「恢复默认」与「保存」按钮，改错可随时一键撤回。",
+    )
+    fig_op_7_8 = figure_block(
+        "op_7_8_scada104_points",
+        "图 7-9",
+        "示例 8 实操：IEC 104 联动「四遥点表」查看点号与导出文件",
+        "启动目标模型子服务与 104 通道后，在「四遥点表」可按 YC/YX/YK/YT 核对全部信息体地址（如秦岭站 591 条遥测点）并导出 CSV / E 文件。",
+    )
+    fig_op_7_9_sim = figure_block(
+        "op_7_9_drill_groups_scenarios",
+        "图 7-10",
+        "示例 9 实操（上）：教员端「演练考核 → 分组与考题」编组与出题界面",
+        "教员端可按小组克隆隔离模型并套用极端气象与故障工况预设快速出题，随后切到「演练监控与开考」一键并发开考与自动打分。",
+    )
+    fig_op_7_9_trn = figure_block(
+        "op_7_9_trainee_drill_join",
+        "图 7-11",
+        "示例 9 实操（下）：学员端「演练考核」自动发现、一键接入与成绩排行",
+        "学员端自动发现教员端活跃演练场次，选定小组点击「一键接入演练」即可完成模型对齐并实时同步四项考核指标与同场成绩单。",
+    )
+    fig_op_8_3 = figure_block(
+        "op_8_3_shortcuts_modal",
+        "图 8-1",
+        "按 ? 键弹出的系统键盘快捷键速查表弹窗",
+        "不在输入框打字时直接按键盘 ? 键，即可随时唤出全站快捷键速查弹窗对照使用。",
     )
     fig_sim_01 = figure_block(
         "sim_01_screen",
@@ -1452,10 +1560,10 @@ def build_manual_html() -> str:
       <!-- 封面（A4 独立第 1 页） -->
       <section class="cover-card">
         <div class="cover-main">
-          <span class="cover-kicker">软件说明书与实操教程 · V2.12 · A4 标准印刷版</span>
+          <span class="cover-kicker">软件说明书与实操教程 · V2.13 · A4 标准印刷版</span>
           <h1>极地微电网仿真与智能调控系统<br/>使用说明书</h1>
           <p class="cover-subtitle">
-            面向南极秦岭站等极地孤岛微电网编写。本书把教员端（模拟台）和学员端（调控台）的每一个页面、每一个关键按钮、怎么配置启动、怎么双端联调、怎么组织多学员分组演练与自动打分、怎么使用内置 DeepSeek + Harness AI 工作台（含自由缩放、历史管理、独立结果页、指令排队/插队/中止及 50+ 人并发隔离）与 MCP（Streamable HTTP）服务以及 9 个常见实操案例都讲明白，配了 24 张真实运行截图，照着就能上手。正文与下载 PDF 均按标准 A4 纵向（210mm × 297mm）版心排版，支持直接双面打印装订。
+            面向南极秦岭站等极地孤岛微电网编写。本书把教员端（模拟台）和学员端（调控台）的每一个页面、每一个关键按钮、怎么配置启动、怎么双端联调、怎么组织多学员分组演练与自动打分、怎么使用内置 DeepSeek + Harness AI 工作台（含自由缩放、历史管理、独立结果页、指令排队/插队/中止及 50+ 人并发隔离）与 MCP（Streamable HTTP）服务以及 9 个常见实操案例都讲明白，全书配齐 42 张真实操作态截图，做到每一项操作都有图可查、照着就能上手。正文与下载 PDF 均按标准 A4 纵向（210mm × 297mm）版心排版，支持直接双面打印装订。
           </p>
           <div class="meta-grid">
             <div class="meta-box"><span>教员端 / 学员端网址</span><strong>:18710 / :18720</strong></div>
@@ -1470,8 +1578,8 @@ def build_manual_html() -> str:
           </div>
         </div>
         <div class="cover-print-footer">
-          <span>极地微电网仿真与智能调控系统 · 软件说明书（V2.12）</span>
-          <span>印制规格：ISO 216 A4（210mm × 297mm）· 含 24 张实机截图、9 个实操示例、AI 工作台 V3 与 MCP 规范</span>
+          <span>极地微电网仿真与智能调控系统 · 软件说明书（V2.13）</span>
+          <span>印制规格：ISO 216 A4（210mm × 297mm）· 含 42 张全操作实机截图、9 个实操示例、AI 工作台 V3 与 MCP 规范</span>
         </div>
       </section>
 
@@ -1775,6 +1883,7 @@ python -X utf8 trainee/run.py</code></pre>
           <li><strong>「说明书」胶囊</strong>：点开或悬停有三个选项——<strong>在线阅读说明书</strong>、<strong>下载 HTML 版</strong>、<strong>下载 PDF 版</strong>，随时查阅或发给同事。</li>
           <li><strong>最右侧「全屏」图标</strong>：投大屏演示时点一下全屏，按键盘 <code>Esc</code> 退出。</li>
         </ul>
+        {fig_op_4_1}
 
         <h3 id="sec4-2">4.2 左侧导航栏的 6 个顺手功能</h3>
         <p>左侧导航栏专门按日常操作习惯做了优化，所有改动浏览器都会记住，下次打开还在：</p>
@@ -1793,6 +1902,7 @@ python -X utf8 trainee/run.py</code></pre>
             </tbody>
           </table>
         </div>
+        {fig_op_4_2}
         {fig_ux_flyout}
 
         <h3 id="sec4-3">4.3 皮肤、语言与 Ctrl+K 快捷搜索</h3>
@@ -1801,6 +1911,8 @@ python -X utf8 trainee/run.py</code></pre>
           <li><strong>中 / 英 / 俄三语切换</strong>：在顶栏「显示与工具」里切换，适合国际科考交流演示。</li>
           <li><strong><code>Ctrl + K</code> 快捷搜索</strong>：页面多懒得找时，直接按 <code>Ctrl + K</code>，打几个字就能跳页面、搜设备（回车直接跳接线图并居中定位该设备）、切皮肤或下载本说明书。</li>
         </ul>
+        {fig_op_4_3_theme}
+        {fig_op_4_3_ctrlk}
 
         <h3 id="sec4-4">4.4 AI 助手工作台（DeepSeek + Harness V3 · 50+ 人并发隔离）</h3>
         <p>
@@ -1815,6 +1927,8 @@ python -X utf8 trainee/run.py</code></pre>
           <li><strong>透明 Harness 轨迹、高危审批门控与角色隔离</strong>：教员端开放 <code>polar_sim_*</code> / <code>polar_drill_*</code> / <code>polar_scada104_*</code> 工具集，学员端严格隔离仅开放 <code>polar_trainee_*</code>；无 DeepSeek Key 时亦自动启用本地只读诊断（支持 Markdown 与 HTML 简报）。凡涉及启停时钟、下发遥控/遥调、注入故障、开考/收卷、切闭环控机等高危动作，Harness 自动挂起弹出<strong>高危审批卡片</strong>，经值班员核对后点红色「确认执行」方可落盘。</li>
           <li><strong>后端 ≥50 人独立并发交互零冲突</strong>：每浏览器自动持有独立 <code>client_id</code> 与会话锁（<code>session_lock</code>），全局锁仅保护短临界区不阻塞 LLM/工具 I/O；会话池容量 <code>512</code>（运行中与待审批会话永不被误淘汰），双端 <code>ThreadingHTTPServer</code> 接入队列 <code>request_queue_size = 256</code>，配合 <code>threading.local()</code> 线程隔离连接池，确保 50 人以上同时提问、插队、中止、审批与重置会话互不串话、互不干扰。</li>
         </ul>
+        {fig_op_4_4_queue}
+        {fig_op_4_4_light}
       </article>
 
       <!-- 第 5 章：教员端 11 项功能详解 -->
@@ -2063,6 +2177,7 @@ python -X utf8 trainee/run.py</code></pre>
           <div class="expected-box">
             <strong>做到什么算成功：</strong>能流总览顶部显示绿色「运行中」，有效量测满点（如 <code>810/810</code>），底部「最新运行事件」不断刷出 <code>潮流计算 · 完成</code>。
           </div>
+          {fig_op_7_1}
         </div>
 
         <div id="tut2" class="tutorial-box">
@@ -2081,6 +2196,7 @@ python -X utf8 trainee/run.py</code></pre>
           <div class="expected-box">
             <strong>做到什么算成功：</strong>学员端时钟跟着教员端走，能流总览底下的「最新交互事件」持续显示 <code>实时交互 · 接收成功</code>，左上角联调诊断延迟在几十毫秒以内。
           </div>
+          {fig_op_7_2}
         </div>
 
         <div id="tut3" class="tutorial-box">
@@ -2099,6 +2215,7 @@ python -X utf8 trainee/run.py</code></pre>
           <div class="expected-box">
             <strong>做到什么算成功：</strong>大屏上的天气数值、耦合标签和源荷曲线马上出现台阶式变化；如果学员端开着接收，学员端「新能源控制」里的实时风速和最大可发上限也会同步变化。
           </div>
+          {fig_op_7_3}
         </div>
 
         <div id="tut4" class="tutorial-box">
@@ -2118,6 +2235,7 @@ python -X utf8 trainee/run.py</code></pre>
           <div class="expected-box">
             <strong>做到什么算成功：</strong>开环时教员端不受影响；切闭环后，教员端「当前控制指令」和学员端「控制指令」里出现自动指令记录，趋势图上实线紧跟着虚线走。
           </div>
+          {fig_op_7_4}
         </div>
 
         <div id="tut5" class="tutorial-box">
@@ -2136,6 +2254,7 @@ python -X utf8 trainee/run.py</code></pre>
           <div class="expected-box">
             <strong>做到什么算成功：</strong>教员端能流图中间的氢能三件套与学员端氢能曲线完整走出“富余制氢 → 缺电发电”的过程，储氢罐压力始终没跌破下限保护值。
           </div>
+          {fig_op_7_5}
         </div>
 
         <div id="tut6" class="tutorial-box">
@@ -2145,15 +2264,17 @@ python -X utf8 trainee/run.py</code></pre>
           </div>
           <div class="tutorial-meta"><strong>目标：</strong>练习从发现异常、接线图定位到手动发遥调补救的完整过程。</div>
           <ol class="step-list">
-            <li>在教员端进入<strong>「运行控制 → 控制指令」</strong>，在故障注入里选中一台在运风机（如 <code>交流风力发电机-24</code>），给它设一个停机故障。</li>
+            <li>在教员端进入<strong>「模型系统 → 电网模型 → 故障与模式」</strong>，在「设备故障」里选中一台在运风机（如 <code>交流风力发电机-24</code>），给它设一个停机故障。</li>
             <li>切去<strong>「接线图」</strong>，在顶部搜这个设备名定位过去，确认它出力已经掉到 0，缺口由构网储能或柴发接过去了。</li>
             <li>去<strong>「实时量测」</strong>点该风机的有功测点，看底部曲线明显往下掉了一个台阶。</li>
-            <li>换到学员端进入<strong>「控制指令 → 遥调」</strong>，选一台可调的柴发或储能，点开遥调弹窗输入新的目标值（例如 <code>40 kW</code>）确认下发。</li>
-            <li>在底部「指令跟踪曲线」里看实际值追上控制值；演练完记得回教员端把刚才设的故障清掉。</li>
+            <li>换到学员端进入<strong>「控制指令 → 遥调」</strong>，选一台可调的柴发、储能或负荷点，点「调值」打开遥调操作弹窗输入新的目标值（例如 <code>40 kW</code>）确认下发。</li>
+            <li>在底部「指令跟踪曲线」里看实际值追上控制值；演练完记得回教员端「电网模型 → 故障与模式」把刚才设的故障清掉。</li>
           </ol>
           <div class="expected-box">
             <strong>做到什么算成功：</strong>故障设置与清除都在下一步仿真生效并记入日志；学员端弹窗提示「接收完成，遥调生效」，曲线上能看到清晰响应。
           </div>
+          {fig_op_7_6_sim}
+          {fig_op_7_6_trn}
         </div>
 
         <div id="tut7" class="tutorial-box">
@@ -2165,12 +2286,13 @@ python -X utf8 trainee/run.py</code></pre>
           <ol class="step-list">
             <li>在教员端顶栏打开<strong>「模型管理」</strong>，先对原模型（如 <code>秦岭站</code>）点<strong>「克隆」</strong>，起个新名字（比如 <code>秦岭站_测试</code>），不要直接动原始基线。</li>
             <li>切到新克隆的模型，进<strong>「电网模型」</strong>，在左边挑出储能设备，直接点表格里的额定功率或初始 SOC 单元格改个值，回车保存。</li>
-            <li>进<strong>「参数配置」</strong>，底下「人工定义修改」表里已经记下了这一笔改动；想反悔就勾选它点<strong>「还原选定变更」</strong>，马上恢复原样。</li>
+            <li>进<strong>「参数配置」</strong>，调整仿真或 Web 参数后可随时点<strong>「撤销修改」</strong>或<strong>「恢复默认」</strong>；人工模型定义变更也可在审计表里勾选还原。</li>
             <li>要把这个改好的模型拷给另一台电脑时，在模型管理里点<strong>「导出定义」</strong>存成一个包；到另一台电脑点「新建模型 / 导入定义」传上去即可，导入前会自动帮你检查文件有没有语法错误。</li>
           </ol>
           <div class="expected-box">
             <strong>做到什么算成功：</strong>原模型丝毫不受影响，测试模型改参即时生效、撤回准确无误，导出的定义包重新导入可以通过预检并正常跑潮流。
           </div>
+          {fig_op_7_7}
         </div>
 
         <div id="tut8" class="tutorial-box">
@@ -2182,7 +2304,7 @@ python -X utf8 trainee/run.py</code></pre>
           <ol class="step-list">
             <li>确认教员端目标模型（如 <code>IEEE118</code>）已经启动，点左侧<strong>「模型系统 → IEC 104 联动」</strong>（对应图 5-10）。</li>
             <li>在「服务与进程」里确认它绑定的是 <code>IEEE118 · RTU 2 · 127.0.0.1:2406</code>，点<strong>「启动通道」</strong>，等状态变绿并出现 PID。</li>
-            <li>点「四遥点表」切 YC / YX / YK / YT 看信息体地址和设备测点对应关系，如果需要把点表交给外面的 SCADA 建库，直接点<strong>「导出 E 文件」</strong>。</li>
+            <li>点「四遥点表」切 YC / YX / YK / YT 看信息体地址和设备测点对应关系，如果需要把点表交给外面的 SCADA 建库，直接点<strong>「导出 CSV / E 文件」</strong>。</li>
             <li>打开外部 104 主站测试工具，填入 IP <code>127.0.0.1</code>、端口 <code>2406</code>、公共地址 <code>2</code>，发起连接并点一次总召唤。</li>
             <li>切回教员端 104 页面：「客户端连接监控」里能看到刚刚连进来的客户端 IP，<code>RX / TX</code> 帧数持续上涨；去「通信日志」能看到总召回复和遥测变化上送记录。</li>
             <li>此时在顶栏把教员模型切到 <code>秦岭站</code>，104 页面会自动跟着切到 <code>秦岭站 · RTU 1 · 2405</code>，互不串扰。</li>
@@ -2190,6 +2312,7 @@ python -X utf8 trainee/run.py</code></pre>
           <div class="expected-box">
             <strong>做到什么算成功：</strong>外部 104 工具总召能拿到全站遥测和遥信；外部发过来的遥控/遥调会转进对应仿真模型执行，并在下一步通过遥测变化回报给主站。
           </div>
+          {fig_op_7_8}
         </div>
 
         <div id="tut9" class="tutorial-box">
@@ -2209,6 +2332,8 @@ python -X utf8 trainee/run.py</code></pre>
           <div class="expected-box">
             <strong>做到什么算成功：</strong>开考后学员端自动发现并一键接入，开启闭环控制后教员端实时显示绿色「在线 · 闭环」与指令数；双端四项考核指标实时同步刷新；收卷后成绩单页自动归档排名，CSV 和 HTML 成绩单都能正常下载打开。
           </div>
+          {fig_op_7_9_sim}
+          {fig_op_7_9_trn}
         </div>
       </article>
 
@@ -2308,6 +2433,7 @@ python -X utf8 trainee/run.py</code></pre>
             </tbody>
           </table>
         </div>
+        {fig_op_8_3}
 
         <h3 id="sec8-4">8.4 AI 接入与 MCP 服务（Streamable HTTP）</h3>
         <p>
