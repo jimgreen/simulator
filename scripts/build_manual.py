@@ -259,8 +259,8 @@ def build_manual_html() -> str:
     fig_ux_ai_drawer = figure_block(
         "ux_ai_assistant_drawer",
         "图 4-2",
-        "双端内置 DeepSeek + Harness 实用化 AI 助手弹窗（精密暗黑皮肤）",
-        "点击顶栏「AI 助手」或按 Ctrl+I 即可在右侧展开非阻塞抽屉，支持角色快捷巡检、DeepSeek 多轮工具调用、可折叠 Harness 执行轨迹、高危控机人工审批卡片及直达关联页面。",
+        "双端内置 DeepSeek + Harness 实用化 AI 工作台 V3（宽屏分屏 + HTML 报告主题跟随）",
+        "点击顶栏「AI 助手」或按 Ctrl+I 展开可自由缩放的 AI 工作台：左栏为可检索/筛选/删除的历史指令栏，中栏为执行步骤卡与日志流，右栏为跟随主画面 14 套皮肤实时换肤的独立 HTML/Markdown 结果页，底部内置等候执行队列、插队（Steer）与中止控制。",
     )
     fig_sim_01 = figure_block(
         "sim_01_screen",
@@ -1419,10 +1419,10 @@ def build_manual_html() -> str:
       <!-- 封面（A4 独立第 1 页） -->
       <section class="cover-card">
         <div class="cover-main">
-          <span class="cover-kicker">软件说明书与实操教程 · V2.10 · A4 标准印刷版</span>
+          <span class="cover-kicker">软件说明书与实操教程 · V2.11 · A4 标准印刷版</span>
           <h1>极地微电网仿真与智能调控系统<br/>使用说明书</h1>
           <p class="cover-subtitle">
-            面向南极秦岭站等极地孤岛微电网编写。本书把教员端（模拟台）和学员端（调控台）的每一个页面、每一个关键按钮、怎么配置启动、怎么双端联调、怎么组织多学员分组演练与自动打分、怎么使用内置 DeepSeek + Harness AI 助手弹窗及 MCP（Streamable HTTP）服务开放给 AI 调用以及 9 个常见实操案例都讲明白，配了 24 张真实运行截图，照着就能上手。正文与下载 PDF 均按标准 A4 纵向（210mm × 297mm）版心排版，支持直接双面打印装订。
+            面向南极秦岭站等极地孤岛微电网编写。本书把教员端（模拟台）和学员端（调控台）的每一个页面、每一个关键按钮、怎么配置启动、怎么双端联调、怎么组织多学员分组演练与自动打分、怎么使用内置 DeepSeek + Harness AI 工作台（含自由缩放、历史管理、独立结果页、指令排队/插队/中止及 50+ 人并发隔离）与 MCP（Streamable HTTP）服务以及 9 个常见实操案例都讲明白，配了 24 张真实运行截图，照着就能上手。正文与下载 PDF 均按标准 A4 纵向（210mm × 297mm）版心排版，支持直接双面打印装订。
           </p>
           <div class="meta-grid">
             <div class="meta-box"><span>教员端 / 学员端网址</span><strong>:18710 / :18720</strong></div>
@@ -1437,8 +1437,8 @@ def build_manual_html() -> str:
           </div>
         </div>
         <div class="cover-print-footer">
-          <span>极地微电网仿真与智能调控系统 · 软件说明书（V2.10）</span>
-          <span>印制规格：ISO 216 A4（210mm × 297mm）· 含 24 张实机截图、9 个实操示例、AI 助手与 MCP 规范</span>
+          <span>极地微电网仿真与智能调控系统 · 软件说明书（V2.11）</span>
+          <span>印制规格：ISO 216 A4（210mm × 297mm）· 含 24 张实机截图、9 个实操示例、AI 工作台 V3 与 MCP 规范</span>
         </div>
       </section>
 
@@ -1769,16 +1769,18 @@ python -X utf8 trainee/run.py</code></pre>
           <li><strong><code>Ctrl + K</code> 快捷搜索</strong>：页面多懒得找时，直接按 <code>Ctrl + K</code>，打几个字就能跳页面、搜设备（回车直接跳接线图并居中定位该设备）、切皮肤或下载本说明书。</li>
         </ul>
 
-        <h3 id="sec4-4">4.4 AI 助手弹窗（DeepSeek + Harness 智能值班副驾）</h3>
+        <h3 id="sec4-4">4.4 AI 助手工作台（DeepSeek + Harness V3 · 50+ 人并发隔离）</h3>
         <p>
-          <strong>干什么用：</strong>教员端和学员端都内置了一套真正“能看实时数据、能定位告警、能按安全门控代操作”的工程 AI 助手。点击顶栏<strong>「AI 助手」</strong>按钮或随时按 <code>Ctrl + I</code>，即在窗口右侧展开非阻塞抽屉（支持标准 <code>460px</code> 与宽屏 <code>700px</code> 切换），边看接线图和大屏曲线边让 AI 协同值班。
+          <strong>干什么用：</strong>教员端和学员端都内置了一套真正“能看实时数据、能定位告警、能按安全门控代操作、能排队插队并支持 50 人以上同时独立使用”的工程 AI 工作台。点击顶栏<strong>「AI 助手」</strong>按钮或随时按 <code>Ctrl + I</code>，即在窗口右侧展开非阻塞工作台，边看接线图和大屏曲线边让 AI 协同值班。
         </p>
         {fig_ux_ai_drawer}
         <ul>
-          <li><strong>自动感知上下文与角色隔离</strong>：抽屉顶部实时显示当前绑定的电网模型和所在页面；教员端自动开放 <code>polar_sim_*</code> / <code>polar_drill_*</code> / <code>polar_scada104_*</code> 工具集，学员端严格隔离仅开放 <code>polar_trainee_*</code> 工具集，不会越权串台。</li>
-          <li><strong>DeepSeek 模型配置与本地无密钥兜底</strong>：点右上角「配置」即可就地填写 DeepSeek API Key（亦支持环境变量 <code>DEEPSEEK_API_KEY</code>）、切换 <code>deepseek-chat</code>（极速工具调用）或 <code>deepseek-reasoner</code>（带可折叠思考链）、设置审批策略并一键「测试连接」；密钥保存在运行态本地文件且接口只回显脱敏掩码。即使暂未填写密钥，点击顶部快捷芯片（如「巡检当前模型」「排查越限告警」「联调诊断」）也能通过本地 Harness 直接读取真实接口给出实时简报。</li>
-          <li><strong>透明的 Harness 工具轨迹与高危审批门控</strong>：AI 每调用一步工具都会记录在可折叠的「Harness 工具轨迹」卡片中（含只读/写操作/高危控机徽标、耗时与精简 JSON）。只读查询自动多步完成；凡涉及启停时钟、下发遥控/遥调、注入故障、开考/收卷、切闭环控机等高危动作，Harness 会自动挂起并弹出<strong>高危审批卡片</strong>，必须由值班员核对参数后点击红色「确认执行」才会真正落盘执行并刷新页面，点「拒绝」则安全取消。</li>
-          <li><strong>一键联动跳页</strong>：诊断或操作完成后，气泡底部会自动附带相关页面直达按钮（如「前往 接线图」「前往 电网模型」「前往 新能源控制」），点一下直接切页定位。</li>
+          <li><strong>窗口自由调节与 14 套皮肤完全跟随</strong>：支持左边缘拖拽调宽（<code>400px ~ 1440px</code>，双击复位）、底边调高及左下角对角自由缩放，顶栏提供「标准 / 宽屏 / 全屏」三档一键预设并持久化记忆；全部配色直接绑定主画面 14 套深浅主题 CSS 变量，并监听 <code>&lt;html data-theme&gt;</code> 变更实时向结果页 HTML <code>iframe</code> 注入同步主题，换肤零穿帮。</li>
+          <li><strong>左侧「历史指令」可显隐/可拖宽侧栏</strong>：支持关键词高亮检索、按时间（全部/今天/近 24h/近 7 天）和状态筛选、单条删除以及右键菜单（查看结果、填入重发、加入队列、删单条、删筛选、清空全部）；所有删除与清空操作均经模态二次确认并自动保护运行中任务；历史按角色本地持久化，底部输入框还支持按 <code>↑ / ↓</code> 键快速翻阅历史指令。</li>
+          <li><strong>独立「结果」页与宽屏「分屏」视图</strong>：主区顶部单行切换「日志 / 结果 / 分屏」（宽度 <code>≥780px</code> 自动解锁可拖比例分隔条的分屏视图）。选择输出格式为「文字」或「HTML 报告」后，结果页可直接渲染富文本 Markdown（带代码块一键复制）或交互式 HTML 报告 <code>iframe</code>，顶部工具条支持「上一份 / 下一份」翻阅历史结果、「网页视图 / 原文」切换、打印、下载（<code>.html/.md</code>）及新窗口打开。</li>
+          <li><strong>指令排队、实时插队（Steer）、调序与中止</strong>：当上一条指令仍在执行时发送新指令会自动进入底部<strong>「等候执行队列」</strong>托盘（不阻塞、不丢失），队列项支持<strong>「↳ 插入当前」</strong>（调用 <code>POST /api/ai/steer</code> 实时注入当前 DeepSeek Harness 循环并挂为子项）、上下移与鼠标拖拽排序、撤回编辑、删除队列项以及执行中一键红色「中止」（<code>POST /api/ai/cancel</code>）。</li>
+          <li><strong>透明 Harness 轨迹、高危审批门控与角色隔离</strong>：教员端开放 <code>polar_sim_*</code> / <code>polar_drill_*</code> / <code>polar_scada104_*</code> 工具集，学员端严格隔离仅开放 <code>polar_trainee_*</code>；无 DeepSeek Key 时亦自动启用本地只读诊断（支持 Markdown 与 HTML 简报）。凡涉及启停时钟、下发遥控/遥调、注入故障、开考/收卷、切闭环控机等高危动作，Harness 自动挂起弹出<strong>高危审批卡片</strong>，经值班员核对后点红色「确认执行」方可落盘。</li>
+          <li><strong>后端 ≥50 人独立并发交互零冲突</strong>：每浏览器自动持有独立 <code>client_id</code> 与会话锁（<code>session_lock</code>），全局锁仅保护短临界区不阻塞 LLM/工具 I/O；会话池容量 <code>512</code>（运行中与待审批会话永不被误淘汰），双端 <code>ThreadingHTTPServer</code> 接入队列 <code>request_queue_size = 256</code>，配合 <code>threading.local()</code> 线程隔离连接池，确保 50 人以上同时提问、插队、中止、审批与重置会话互不串话、互不干扰。</li>
         </ul>
       </article>
 
@@ -2233,8 +2235,9 @@ python -X utf8 trainee/run.py</code></pre>
               <tr><td>双端通用</td><td><code>GET /manual/download/html</code></td><td>直接下载离线版 HTML 说明书</td></tr>
               <tr><td>双端通用</td><td><code>GET /manual/download/pdf</code></td><td>直接下载 PDF 版说明书</td></tr>
               <tr><td>双端通用</td><td><code>GET /api/health</code></td><td>检查服务活没活着</td></tr>
-              <tr><td>双端通用</td><td><code>GET / POST /api/ai/config</code></td><td>读取/保存脱敏 DeepSeek 配置、审批策略与一键连通测试</td></tr>
-              <tr><td>双端通用</td><td><code>POST /api/ai/chat</code> / <code>/api/ai/approve</code></td><td>发起 DeepSeek + Harness 多轮工具对话或审批挂起的高危控机操作</td></tr>
+              <tr><td>双端通用</td><td><code>GET / POST /api/ai/config</code></td><td>读取/保存脱敏 DeepSeek 配置、审批策略、并发态与一键连通测试</td></tr>
+              <tr><td>双端通用</td><td><code>POST /api/ai/chat</code> / <code>/api/ai/approve</code></td><td>发起 DeepSeek + Harness 多轮对话（支持 <code>client_id</code> 多人隔离与 <code>markdown/html</code> 格式）或审批高危控机</td></tr>
+              <tr><td>双端通用</td><td><code>POST /api/ai/steer</code> / <code>/api/ai/cancel</code> / <code>/api/ai/sessions/reset</code></td><td>向本人正在运行的任务实时插入补充指令、精准中止任务或重置独立会话（跨人严格 403 隔离）</td></tr>
               <tr><td>教员端</td><td><code>GET /api/models</code></td><td>查所有模型列表、端口和运行状态</td></tr>
               <tr><td>教员端</td><td><code>POST /api/simulator-services/start</code></td><td>启动某个模型子服务（如 <code>{{"model": "IEEE118"}}</code>）</td></tr>
               <tr><td>教员端</td><td><code>GET /api/simulator104/service</code></td><td>查当前模型绑定的 IEC 104 通道与进程状态</td></tr>
@@ -2262,7 +2265,8 @@ python -X utf8 trainee/run.py</code></pre>
             </thead>
             <tbody>
               <tr><td><code>Ctrl + K</code> / <code>⌘ + K</code></td><td>任意页面</td><td>打开快捷搜索框（跳页面、找设备、切皮肤/语言、下说明书）</td></tr>
-              <tr><td><code>Ctrl + I</code> / <code>⌘ + I</code></td><td>任意页面</td><td>一键展开或收起右侧「AI 助手（DeepSeek + Harness）」弹窗</td></tr>
+              <tr><td><code>Ctrl + I</code> / <code>⌘ + I</code></td><td>任意页面</td><td>一键展开或收起右侧「AI 助手工作台（DeepSeek + Harness V3）」</td></tr>
+              <tr><td><code>↑</code> / <code>↓</code></td><td>AI 工作台输入框首行</td><td>快速翻阅当前端历史指令（自动保留当前编辑草稿）</td></tr>
               <tr><td><code>Alt + 1</code> ~ <code>Alt + 0</code></td><td>任意页面</td><td>直接切左侧菜单第 1 到第 10 个页面</td></tr>
               <tr><td><code>Alt + ↑</code> / <code>Alt + ↓</code></td><td>光标在左侧菜单项上</td><td>上下调当前菜单项的排序并自动保存</td></tr>
               <tr><td><code>?</code></td><td>不在输入框打字时</td><td>弹出快捷键速查表</td></tr>
@@ -2357,7 +2361,7 @@ python -X utf8 -m unittest simulator.tests.test_mcp_server -v</code></pre>
           <li><strong>控得住</strong>：学员端新能源控制打通了“开环试算 → 策略核对 → 闭环自动下发 → 实线/虚线同图跟踪”的完整闭环，在暴风雪切出、极夜低光、设备跳闸等恶劣工况下都能自动兜底。</li>
           <li><strong>考得准</strong>：内置「演练考核」引擎，教员可出故障考题、为多学员小组一键克隆隔离模型并同步开考，自动统计恢复供电耗时、越限次数、弃风弃光率和耗油量，直接生成排名和可打印成绩单。</li>
           <li><strong>用得顺</strong>：纯浏览器操作免装客户端，界面高密度不浪费屏幕，侧边栏支持折叠、浮出菜单、拖宽和排序，配齐 14 套皮肤、三语切换以及本手册的在线阅读、标准 A4 直接打印和 HTML/PDF 一键下载。</li>
-          <li><strong>AI 接得上、用得顺</strong>：既在教员端与学员端内置了基于 DeepSeek + Harness 的实用化 AI 助手弹窗（<code>Ctrl+I</code> 唤起、只读自动巡检、高危控机人工审批、工具轨迹透明可查），也提供独立 <code>mcp_server/</code> 标准 MCP 服务（默认 Streamable HTTP <code>/mcp</code> 与 <code>/api/mcp</code>，33 项分级工具），并通过 Python 3.11+ 统一依赖（<code>pyproject.toml</code> / <code>requirements.txt</code>）与自动化单测全量验证。</li>
+          <li><strong>AI 接得上、用得顺、扛得住多人并发</strong>：教员端与学员端均内置 DeepSeek + Harness V3 AI 工作台（<code>Ctrl+I</code> 唤起、窗口自由缩放、14 套皮肤与结果 <code>iframe</code> 同步跟随、左侧历史侧栏、独立结果页/宽屏分屏、等候排队/实时插队/中止与高危审批），后端采用 <code>client_id</code> 租户隔离 + 会话级锁 + <code>512</code> 会话池支撑 <strong>50+ 人独立并发零冲突</strong>（已通过 60 并发与 55 HTTP 端到端压测）；同时提供独立 <code>mcp_server/</code> 标准 MCP 服务（Streamable HTTP <code>/mcp</code> 与 <code>/api/mcp</code>，33 项分级工具）与 Python 3.11+ 统一依赖规范。</li>
         </ul>
 
         <h3 id="sec9-2">9.2 给不同角色的一线使用建议</h3>

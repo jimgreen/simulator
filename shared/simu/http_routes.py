@@ -2603,6 +2603,7 @@ class PolarMicrogridHandler(BaseHTTPRequestHandler):
         if harness is None:
             raise JsonApiError(404, f"AI assistant is not enabled for route: {path}")
         payload = self._read_json_body()
+        cid = str(payload.get("client_id") or self.headers.get("X-AI-Client-Id") or "").strip() or None
         try:
             if path == "/api/ai/config":
                 self._send_json(harness.update_config(payload))
@@ -2611,6 +2612,9 @@ class PolarMicrogridHandler(BaseHTTPRequestHandler):
                 res = harness.chat(
                     message=str(payload.get("message") or ""),
                     session_id=str(payload.get("session_id") or "") or None,
+                    client_id=cid,
+                    req_id=str(payload.get("req_id") or "") or None,
+                    output_format=str(payload.get("output_format") or "markdown"),
                     context=payload.get("context") if isinstance(payload.get("context"), Mapping) else {},
                 )
                 self._send_json(res)
@@ -2619,13 +2623,39 @@ class PolarMicrogridHandler(BaseHTTPRequestHandler):
                 res = harness.approve(
                     approval_id=str(payload.get("approval_id") or ""),
                     decision=str(payload.get("decision") or ""),
+                    client_id=cid,
+                    req_id=str(payload.get("req_id") or "") or None,
+                )
+                self._send_json(res)
+                return
+            if path == "/api/ai/steer":
+                res = harness.steer(
+                    text=str(payload.get("text") or ""),
+                    req_id=str(payload.get("req_id") or "") or None,
+                    session_id=str(payload.get("session_id") or "") or None,
+                    client_id=cid,
+                )
+                self._send_json(res)
+                return
+            if path == "/api/ai/cancel":
+                res = harness.cancel(
+                    req_id=str(payload.get("req_id") or "") or None,
+                    session_id=str(payload.get("session_id") or "") or None,
+                    client_id=cid,
                 )
                 self._send_json(res)
                 return
             if path == "/api/ai/sessions/reset":
-                self._send_json(harness.reset_session(str(payload.get("session_id") or "") or None))
+                self._send_json(
+                    harness.reset_session(
+                        session_id=str(payload.get("session_id") or "") or None,
+                        client_id=cid,
+                    )
+                )
                 return
             raise JsonApiError(404, f"Unknown AI route: {path}")
+        except PermissionError as exc:
+            raise JsonApiError(403, str(exc)) from exc
         except KeyError as exc:
             raise JsonApiError(404, str(exc).strip("'\"")) from exc
         except ValueError as exc:
@@ -2730,6 +2760,7 @@ class PolarMicrogridHandler(BaseHTTPRequestHandler):
 
 class ManagedThreadingHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
+    request_queue_size = 256
 
     def __init__(
         self,

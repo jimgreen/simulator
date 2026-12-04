@@ -136,6 +136,8 @@ def make_simulator_proxy_server(
             "/api/ai/config",
             "/api/ai/chat",
             "/api/ai/approve",
+            "/api/ai/steer",
+            "/api/ai/cancel",
             "/api/ai/sessions/reset",
         }
 
@@ -345,6 +347,8 @@ def make_simulator_proxy_server(
             except KeyError as exc:
                 msg = str(exc.args[0]) if exc.args else str(exc)
                 self._send_json({"error": msg}, status=404)
+            except PermissionError as exc:
+                self._send_json({"error": str(exc)}, status=403)
             except PayloadTooLargeError as exc:
                 self._send_json({"error": str(exc)}, status=413)
             except (OSError, RuntimeError, ValueError) as exc:
@@ -557,22 +561,52 @@ def make_simulator_proxy_server(
                     self._send_json(ai_harness.update_config(payload))
                     return
                 elif path == "/api/ai/chat":
+                    cid = str(payload.get("client_id") or self.headers.get("X-AI-Client-Id") or "").strip() or None
                     res = ai_harness.chat(
                         message=str(payload.get("message") or ""),
                         session_id=str(payload.get("session_id") or "") or None,
+                        client_id=cid,
+                        req_id=str(payload.get("req_id") or "") or None,
+                        output_format=str(payload.get("output_format") or "markdown"),
                         context=payload.get("context") if isinstance(payload.get("context"), Mapping) else {},
                     )
                     self._send_json(res)
                     return
                 elif path == "/api/ai/approve":
+                    cid = str(payload.get("client_id") or self.headers.get("X-AI-Client-Id") or "").strip() or None
                     res = ai_harness.approve(
                         approval_id=str(payload.get("approval_id") or ""),
                         decision=str(payload.get("decision") or ""),
+                        client_id=cid,
+                        req_id=str(payload.get("req_id") or "") or None,
+                    )
+                    self._send_json(res)
+                    return
+                elif path == "/api/ai/steer":
+                    cid = str(payload.get("client_id") or self.headers.get("X-AI-Client-Id") or "").strip() or None
+                    res = ai_harness.steer(
+                        text=str(payload.get("text") or ""),
+                        req_id=str(payload.get("req_id") or "") or None,
+                        session_id=str(payload.get("session_id") or "") or None,
+                        client_id=cid,
+                    )
+                    self._send_json(res)
+                    return
+                elif path == "/api/ai/cancel":
+                    cid = str(payload.get("client_id") or self.headers.get("X-AI-Client-Id") or "").strip() or None
+                    res = ai_harness.cancel(
+                        req_id=str(payload.get("req_id") or "") or None,
+                        session_id=str(payload.get("session_id") or "") or None,
+                        client_id=cid,
                     )
                     self._send_json(res)
                     return
                 elif path == "/api/ai/sessions/reset":
-                    res = ai_harness.reset_session(str(payload.get("session_id") or "") or None)
+                    cid = str(payload.get("client_id") or self.headers.get("X-AI-Client-Id") or "").strip() or None
+                    res = ai_harness.reset_session(
+                        session_id=str(payload.get("session_id") or "") or None,
+                        client_id=cid,
+                    )
                     self._send_json(res)
                     return
                 elif path.startswith("/api/rtus/"):
@@ -603,6 +637,8 @@ def make_simulator_proxy_server(
             except KeyError as exc:
                 msg = str(exc.args[0]) if exc.args else str(exc)
                 self._send_json({"error": msg}, status=404)
+            except PermissionError as exc:
+                self._send_json({"error": str(exc)}, status=403)
             except PayloadTooLargeError as exc:
                 self._send_json({"error": str(exc)}, status=413)
             except (OSError, RuntimeError, ValueError) as exc:
@@ -981,6 +1017,7 @@ def make_simulator_proxy_server(
 
     class ManagedSimulatorProxyServer(ThreadingHTTPServer):
         daemon_threads = True
+        request_queue_size = 256
         _manager_closed = False
         _iec104_closed = False
         _drills_closed = False

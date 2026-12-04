@@ -142,6 +142,7 @@ class DeepSeekChatClient:
 
     def __init__(self, *, timeout: float = 60.0) -> None:
         self.timeout = max(5.0, float(timeout))
+        self._tls = threading.local()
 
     def chat_completions(
         self,
@@ -183,8 +184,11 @@ class DeepSeekChatClient:
             },
             method="POST",
         )
-        # 尊重系统代理以访问公网 api.deepseek.com，仅本机后端调用走无代理
-        opener = build_opener()
+        # 尊重系统代理以访问公网 api.deepseek.com，使用线程局部 opener 支持 50+ 并发零争用
+        opener = getattr(self._tls, "opener", None)
+        if opener is None:
+            opener = build_opener()
+            self._tls.opener = opener
         try:
             with opener.open(req, timeout=self.timeout) as resp:
                 text = resp.read().decode("utf-8", errors="replace")
@@ -227,10 +231,12 @@ class PolarAiHarness:
         self.peer_base_url = str(peer_base_url or "").rstrip("/")
         self.runtime_root = Path(runtime_root)
         self._config_file = self.runtime_root / "ai_assistant_config.json"
-        self._local_opener = build_opener(ProxyHandler({}))
+        self._local_tls = threading.local()
         self._local_http_fn = local_http_fn
         self._llm = llm_client or DeepSeekChatClient(timeout=65.0)
         self._lock = threading.RLock()
+        self._max_sessions = 512
+        self._approval_ttl_seconds = 7200.0
 
         # 持久化配置（环境变量为默认回退）
         self._config: dict[str, Any] = {
@@ -243,9 +249,10 @@ class PolarAiHarness:
         }
         self._load_config()
 
-        # 会话与待审批高危操作状态机
+        # 多人独立隔离：按 client_id / session_id 隔离会话、审批单与在途任务
         self._sessions: dict[str, dict[str, Any]] = {}
         self._approvals: dict[str, dict[str, Any]] = {}
+        self._active_runs: dict[str, dict[str, Any]] = {}
         self._tools: dict[str, HarnessToolSpec] = {}
         self._register_tools()
 
@@ -307,6 +314,12 @@ class PolarAiHarness:
                 "tool_count": len(tools_meta),
                 "tools": tools_meta,
                 "quick_actions": self._quick_actions(),
+                "concurrency": {
+                    "max_sessions": self._max_sessions,
+                    "active_sessions": len(self._sessions),
+                    "active_runs": len(self._active_runs),
+                    "active_clients": len({str(s.get("client_id") or "") for s in self._sessions.values() if s.get("client_id")}),
+                },
             }
 
     def update_config(self, payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -398,8 +411,12 @@ class PolarAiHarness:
         if data is not None:
             headers["Content-Type"] = "application/json; charset=utf-8"
         req = Request(url, data=data, headers=headers, method=method.upper())
+        opener = getattr(self._local_tls, "opener", None)
+        if opener is None:
+            opener = build_opener(ProxyHandler({}))
+            self._local_tls.opener = opener
         try:
-            with self._local_opener.open(req, timeout=timeout) as resp:
+            with opener.open(req, timeout=timeout) as resp:
                 raw = resp.read().decode("utf-8", errors="replace")
                 return json.loads(raw) if raw.strip() else {}
         except HTTPError as exc:
@@ -1102,12 +1119,19 @@ class PolarAiHarness:
             return True
         return tool.risk_level in {"high_risk_control", "high_risk_delete"}
 
-    def _build_system_prompt(self, ctx: Mapping[str, Any]) -> str:
+    def _build_system_prompt(self, ctx: Mapping[str, Any], output_format: str = "markdown") -> str:
         role_label = "教员端（极地微电网模拟台）" if self.role == "simulator" else "学员端（极地微电网智能调控台）"
         active_model = str(ctx.get("active_model") or "未指定")
         active_page = str(ctx.get("active_page") or "screen")
         lang = str(ctx.get("lang") or "zh-CN")
         lang_hint = {"en-US": "English", "ru-RU": "Russian (Русский)"}.get(lang, "简体中文")
+        fmt_hint = ""
+        if str(output_format or "").strip().lower() == "html":
+            fmt_hint = (
+                "\n4. 【HTML 报告模式】操作员要求输出可在独立「结果」页直接渲染的交互式 HTML 工程报告。"
+                "请先用 2~4 行简明结论概述核心发现，紧接着输出一个完整的 ```html\\n<!doctype html>...</html>\\n``` 代码块；"
+                "页面需自包含简洁 CSS（优先使用常规清晰配色与表格/指标卡片，适配嵌入预览与打印），严禁依赖外网 CDN 资源。"
+            )
         return (
             f"你是「极地微电网仿真与智能调控系统」内置的工程值班 AI 助手，当前运行于【{role_label}】。\n"
             f"用户当前界面上下文：激活模型=`{active_model}`，所在页面=`{active_page}`。\n"
@@ -1115,41 +1139,252 @@ class PolarAiHarness:
             "工作原则：\n"
             "1. 遇到状态查询、故障排查、告警定位、指标分析类问题，先主动调用只读工具拿实时数据，再基于真实数值下结论，绝不编造任何功率、SOC、电压或告警数；\n"
             "2. 涉及启停时钟、下发遥控/遥调、设置故障、开考/收卷、切闭环控机等高危动作时，直接发起对应工具调用，系统 Harness 会自动弹出审批卡片请操作员一键确认；\n"
-            "3. 若工具执行返回错误，请解释具体原因并给出下一步可操作方案。"
+            "3. 若工具执行返回错误，请解释具体原因并给出下一步可操作方案；若中途收到 `[操作员实时补充/修正]`，必须立即采纳新要求并融合到当前分析结论中。"
+            f"{fmt_hint}"
         )
 
-    def _get_or_create_session(self, session_id: Optional[str]) -> tuple[str, dict[str, Any]]:
-        sid = str(session_id or "").strip() or f"ai-{uuid.uuid4().hex[:10]}"
-        with self._lock:
-            sess = self._sessions.get(sid)
-            if sess is None:
-                sess = {"id": sid, "messages": [], "context": {}, "updated_at": time.time()}
-                self._sessions[sid] = sess
-                # 防止内存无限增长，仅保留最近 20 个会话
-                if len(self._sessions) > 20:
-                    oldest = sorted(self._sessions.items(), key=lambda kv: kv[1].get("updated_at", 0.0))[:-20]
-                    for old_k, _ in oldest:
-                        self._sessions.pop(old_k, None)
-            sess["updated_at"] = time.time()
-            return sid, sess
+    def _prune_stale_state_locked(self) -> None:
+        now = time.time()
+        # 清理超时未决审批单
+        expired_aids = [
+            aid for aid, rec in self._approvals.items()
+            if (now - float(rec.get("created_at") or 0.0)) > self._approval_ttl_seconds
+        ]
+        for aid in expired_aids:
+            self._approvals.pop(aid, None)
 
-    def reset_session(self, session_id: Optional[str] = None) -> dict[str, Any]:
+        # 会话上限淘汰：绝不淘汰正在执行或仍有待审批单的会话，保障 10+ 人并行不冲突
+        if len(self._sessions) > self._max_sessions:
+            busy_sids = {str(r.get("session_id") or "") for r in self._active_runs.values()}
+            busy_sids.update(str(a.get("session_id") or "") for a in self._approvals.values())
+            candidates = [
+                (k, float(v.get("updated_at") or 0.0))
+                for k, v in self._sessions.items()
+                if k not in busy_sids
+            ]
+            candidates.sort(key=lambda kv: kv[1])
+            need_drop = len(self._sessions) - self._max_sessions
+            for old_k, _ in candidates[:max(0, need_drop)]:
+                self._sessions.pop(old_k, None)
+
+    def _get_or_create_session(
+        self,
+        session_id: Optional[str],
+        client_id: Optional[str] = None,
+    ) -> tuple[str, str, dict[str, Any]]:
+        req_sid = str(session_id or "").strip()
+        cid = str(client_id or "").strip()
         with self._lock:
-            sid = str(session_id or "").strip()
+            self._prune_stale_state_locked()
+            sess = self._sessions.get(req_sid) if req_sid else None
+            # 严格租户隔离：若两个不同 client_id 撞上同一 session_id，强制派生新会话绝不串线
+            if sess is not None and cid and sess.get("client_id") and sess.get("client_id") != cid:
+                sess = None
+                req_sid = ""
+
+            if sess is None:
+                sid = req_sid or f"ai-{uuid.uuid4().hex[:10]}"
+                eff_cid = cid or f"anon-{sid}"
+                sess = {
+                    "id": sid,
+                    "client_id": eff_cid,
+                    "lock": threading.RLock(),
+                    "messages": [],
+                    "context": {},
+                    "updated_at": time.time(),
+                }
+                self._sessions[sid] = sess
+                self._prune_stale_state_locked()
+            else:
+                sid = str(sess["id"])
+                if not sess.get("client_id"):
+                    sess["client_id"] = cid or f"anon-{sid}"
+                eff_cid = str(sess["client_id"])
+            sess["updated_at"] = time.time()
+            return sid, eff_cid, sess
+
+    def reset_session(
+        self,
+        session_id: Optional[str] = None,
+        client_id: Optional[str] = None,
+    ) -> dict[str, Any]:
+        sid = str(session_id or "").strip()
+        cid = str(client_id or "").strip()
+        cleared_sids: list[str] = []
+        with self._lock:
             if sid:
-                self._sessions.pop(sid, None)
+                sess = self._sessions.get(sid)
+                if sess is not None:
+                    if cid and sess.get("client_id") and sess.get("client_id") != cid:
+                        raise PermissionError("无权重置其他操作员的会话")
+                    self._sessions.pop(sid, None)
+                    cleared_sids.append(sid)
                 for aid in [k for k, v in self._approvals.items() if v.get("session_id") == sid]:
                     self._approvals.pop(aid, None)
+                # 同步中止该会话仍在运行的任务
+                for run in self._active_runs.values():
+                    if run.get("session_id") == sid:
+                        run["cancel_event"].set()
+            elif cid:
+                # 仅清理该操作员自己的全部会话与审批单，绝不影响其他在线用户
+                own_sids = [k for k, v in self._sessions.items() if v.get("client_id") == cid]
+                for k in own_sids:
+                    self._sessions.pop(k, None)
+                    cleared_sids.append(k)
+                for aid in [k for k, v in self._approvals.items() if v.get("client_id") == cid]:
+                    self._approvals.pop(aid, None)
+                for run in self._active_runs.values():
+                    if run.get("client_id") == cid:
+                        run["cancel_event"].set()
             else:
+                cleared_sids = list(self._sessions.keys())
                 self._sessions.clear()
                 self._approvals.clear()
-        return {"ok": True, "cleared": sid or "all"}
+                for run in self._active_runs.values():
+                    run["cancel_event"].set()
+        return {"ok": True, "cleared": sid or (f"client:{cid}" if cid else "all"), "cleared_count": len(cleared_sids)}
 
-    def _local_fallback_reply(self, message: str, ctx: dict[str, Any]) -> dict[str, Any]:
+    def steer(
+        self,
+        *,
+        text: str,
+        req_id: Optional[str] = None,
+        session_id: Optional[str] = None,
+        client_id: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """向本操作员正在运行的 Harness 任务实时注入补充/修正指令（不干扰其他用户）。"""
+        note = str(text or "").strip()
+        if not note:
+            raise ValueError("补充指令内容不能为空")
+        rid = str(req_id or "").strip()
+        sid = str(session_id or "").strip()
+        cid = str(client_id or "").strip()
+
+        with self._lock:
+            target: Optional[dict[str, Any]] = None
+            if rid:
+                cand = self._active_runs.get(rid)
+                if cand is not None:
+                    if cid and cand.get("client_id") and cand.get("client_id") != cid:
+                        raise PermissionError("无权向其他操作员的运行任务插入指令")
+                    target = cand
+            else:
+                matches = [
+                    r for r in self._active_runs.values()
+                    if (not cid or r.get("client_id") == cid)
+                    and (not sid or r.get("session_id") == sid)
+                ]
+                if matches:
+                    matches.sort(key=lambda r: float(r.get("started_at") or 0.0), reverse=True)
+                    target = matches[0]
+
+            if target is None or target["cancel_event"].is_set():
+                return {"ok": True, "injected": False, "req_id": rid or None}
+
+            target["pending_steers"].append(note)
+            return {
+                "ok": True,
+                "injected": True,
+                "req_id": target["req_id"],
+                "session_id": target["session_id"],
+                "text": note,
+                "pending_count": len(target["pending_steers"]),
+            }
+
+    def cancel(
+        self,
+        *,
+        req_id: Optional[str] = None,
+        session_id: Optional[str] = None,
+        client_id: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """中止本操作员指定的在途 Harness 任务（按 req_id / session_id / client_id 严格隔离）。"""
+        rid = str(req_id or "").strip()
+        sid = str(session_id or "").strip()
+        cid = str(client_id or "").strip()
+        if not rid and not sid and not cid:
+            return {"ok": True, "cancelled_req_ids": []}
+
+        cancelled: list[str] = []
+        with self._lock:
+            if rid:
+                run = self._active_runs.get(rid)
+                if run is not None:
+                    if cid and run.get("client_id") and run.get("client_id") != cid:
+                        raise PermissionError("无权中止其他操作员的运行任务")
+                    run["cancel_event"].set()
+                    cancelled.append(rid)
+            else:
+                for k, run in self._active_runs.items():
+                    if cid and run.get("client_id") != cid:
+                        continue
+                    if sid and run.get("session_id") != sid:
+                        continue
+                    run["cancel_event"].set()
+                    cancelled.append(k)
+        return {"ok": True, "cancelled_req_ids": cancelled}
+
+    def _build_local_fallback_html(
+        self,
+        question: str,
+        summary_rows: list[tuple[str, str]],
+        bullets: list[str],
+        traces: list[dict[str, Any]],
+    ) -> str:
+        """无 DeepSeek Key 时，基于实时采集数据拼装自包含 HTML 诊断简报供独立结果页渲染。"""
+        from html import escape as _esc
+
+        role_title = "教员端 · 极地微电网实时诊断简报" if self.role == "simulator" else "学员端 · 极地微电网智能调控诊断简报"
+        kpi_html = "".join(
+            f'<div class="kpi"><div class="kpi-k">{_esc(k)}</div><div class="kpi-v">{_esc(v)}</div></div>'
+            for k, v in summary_rows[:6]
+        )
+        bullet_html = "".join(f"<li>{_esc(b)}</li>" for b in bullets)
+        trace_rows = "".join(
+            f"<tr><td>{_esc(str(t.get('title') or t.get('tool') or ''))}</td>"
+            f"<td><code>{_esc(str(t.get('tool') or ''))}</code></td>"
+            f"<td>{_esc(str(t.get('status') or ''))}</td>"
+            f"<td>{_esc(str(t.get('elapsed_ms', 0)))} ms</td></tr>"
+            for t in traces
+        )
+        return (
+            "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
+            f"<title>{_esc(role_title)}</title>"
+            "<style>"
+            "body{font-family:system-ui,-apple-system,'Segoe UI',sans-serif;margin:0;padding:18px;line-height:1.6;}"
+            ".hdr{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid rgba(128,128,128,.28);padding-bottom:10px;margin-bottom:14px;}"
+            ".hdr h1{font-size:17px;margin:0;} .hdr .tag{font-size:12px;opacity:.75;}"
+            ".qbox{padding:8px 12px;border-radius:8px;border:1px solid rgba(128,128,128,.28);margin-bottom:14px;font-size:13px;}"
+            ".kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-bottom:14px;}"
+            ".kpi{padding:10px 12px;border-radius:8px;border:1px solid rgba(128,128,128,.26);}"
+            ".kpi-k{font-size:11px;opacity:.75;} .kpi-v{font-size:16px;font-weight:700;margin-top:3px;font-variant-numeric:tabular-nums;}"
+            "h2{font-size:14px;margin:14px 0 8px;} ul{margin:0;padding-left:18px;font-size:13px;} li{margin:4px 0;}"
+            "table{width:100%;border-collapse:collapse;font-size:12px;margin-top:6px;}"
+            "th,td{padding:6px 8px;border:1px solid rgba(128,128,128,.25);text-align:left;vertical-align:middle;}"
+            "th{font-weight:600;}"
+            "</style></head><body>"
+            f"<div class=\"hdr\"><h1>{_esc(role_title)}</h1><span class=\"tag\">Local Harness Read-Only</span></div>"
+            f"<div class=\"qbox\"><strong>分析指令：</strong>{_esc(question)}</div>"
+            f"<div class=\"kpis\">{kpi_html}</div>"
+            f"<h2>实时诊断要点</h2><ul>{bullet_html}</ul>"
+            "<h2>Harness 采集链路</h2><table><thead><tr><th>动作</th><th>工具名</th><th>状态</th><th>耗时</th></tr></thead>"
+            f"<tbody>{trace_rows}</tbody></table>"
+            "</body></html>"
+        )
+
+    def _local_fallback_reply(
+        self,
+        message: str,
+        ctx: dict[str, Any],
+        *,
+        output_format: str = "markdown",
+    ) -> dict[str, Any]:
         """当尚未配置 DeepSeek API Key 时，通过本地 Harness 直接调用真实只读工具输出即时诊断简报。"""
         text = str(message or "").strip()
         traces: list[dict[str, Any]] = []
         nav_pages: list[str] = []
+        kpi_rows: list[tuple[str, str]] = []
+        plain_bullets: list[str] = []
 
         def run_ro(tool_name: str, args: dict[str, Any]) -> Any:
             tool = self._tools.get(tool_name)
@@ -1187,43 +1422,94 @@ class PolarAiHarness:
             if any(k in text for k in ("演练", "成绩", "小组", "drill")):
                 ov = run_ro("polar_drill_get_overview", {"session_limit": 5}) or {}
                 s = ov.get("summary") if isinstance(ov, Mapping) else {}
-                lines.append(f"- 演练状态：`{'进行中' if s.get('active') else '待命'}` | 小组数：`{s.get('group_count', 0)}` | 在线学员：`{s.get('online_trainee_count', 0)}` | 考题数：`{s.get('scenario_count', 0)}`")
+                item = f"演练状态：`{'进行中' if s.get('active') else '待命'}` | 小组数：`{s.get('group_count', 0)}` | 在线学员：`{s.get('online_trainee_count', 0)}` | 考题数：`{s.get('scenario_count', 0)}`"
+                lines.append(f"- {item}")
+                plain_bullets.append(item.replace("`", ""))
+                kpi_rows.extend([
+                    ("演练状态", "进行中" if s.get("active") else "待命"),
+                    ("小组数", str(s.get("group_count", 0))),
+                    ("在线学员", str(s.get("online_trainee_count", 0))),
+                    ("考题数", str(s.get("scenario_count", 0))),
+                ])
             elif any(k in text for k in ("可控", "点表", "YK", "YT", "control")):
                 ctrl = run_ro("polar_sim_list_controls", {}) or {}
-                lines.append(f"- 模型 `{ctrl.get('model_id', '--')}`：遥控(YK) `{ctrl.get('yk_count', 0)}` 个，遥调(YT) `{ctrl.get('yt_count', 0)}` 个。")
+                item = f"模型 `{ctrl.get('model_id', '--')}`：遥控(YK) `{ctrl.get('yk_count', 0)}` 个，遥调(YT) `{ctrl.get('yt_count', 0)}` 个。"
+                lines.append(f"- {item}")
+                plain_bullets.append(item.replace("`", ""))
+                kpi_rows.extend([
+                    ("模型", str(ctrl.get("model_id", "--"))),
+                    ("遥控 YK", str(ctrl.get("yk_count", 0))),
+                    ("遥调 YT", str(ctrl.get("yt_count", 0))),
+                ])
             else:
                 models = run_ro("polar_sim_list_models", {}) or {}
                 running = [m["id"] for m in (models.get("models") or []) if m.get("state") == "running"]
-                lines.append(f"- 教员端模型总数：`{models.get('count', 0)}`，运行中：`{', '.join(running) if running else '无'}`")
+                item1 = f"教员端模型总数：`{models.get('count', 0)}`，运行中：`{', '.join(running) if running else '无'}`"
+                lines.append(f"- {item1}")
+                plain_bullets.append(item1.replace("`", ""))
+                kpi_rows.append(("运行中模型", f"{len(running)} / {models.get('count', 0)}"))
                 snap = run_ro("polar_sim_get_snapshot", {}) or {}
                 if not snap.get("error"):
                     pw = snap.get("power_summary") or {}
                     cp = snap.get("compute") or {}
                     ck = snap.get("clock") or {}
-                    lines.append(
-                        f"- 模型 `{snap.get('model_id')}` 时钟：`{ck.get('time', '--')}` (`{ck.get('state', '--')}`, x{ck.get('speed', 1)}) | "
+                    item2 = (
+                        f"模型 `{snap.get('model_id')}` 时钟：`{ck.get('time', '--')}` (`{ck.get('state', '--')}`, x{ck.get('speed', 1)}) | "
                         f"潮流收敛：`{cp.get('converged')}` | 告警数：`{cp.get('alarm_count', 0)}` | 死岛：`{cp.get('dead_island_count', 0)}`"
                     )
-                    lines.append(
-                        f"- 功率总览：负荷 `{pw.get('load_kw', '--')} kW`，风电 `{pw.get('wind_kw', '--')} kW`，光伏 `{pw.get('solar_kw', '--')} kW`，"
+                    item3 = (
+                        f"功率总览：负荷 `{pw.get('load_kw', '--')} kW`，风电 `{pw.get('wind_kw', '--')} kW`，光伏 `{pw.get('solar_kw', '--')} kW`，"
                         f"柴发 `{pw.get('diesel_kw', '--')} kW`，储能 SOC `{pw.get('soc_pct', '--')}%`"
                     )
+                    lines.append(f"- {item2}")
+                    lines.append(f"- {item3}")
+                    plain_bullets.extend([item2.replace("`", ""), item3.replace("`", "")])
+                    kpi_rows.extend([
+                        ("当前模型", str(snap.get("model_id") or "--")),
+                        ("仿真时钟", str(ck.get("time") or "--")),
+                        ("总负荷", f"{pw.get('load_kw', '--')} kW"),
+                        ("储能 SOC", f"{pw.get('soc_pct', '--')}%"),
+                        ("告警数", str(cp.get("alarm_count", 0))),
+                    ])
                 if any(k in text for k in ("告警", "越限", "故障", "alarm", "fault")):
                     al = run_ro("polar_sim_query_measurements", {"only_alarms": True, "limit": 15}) or {}
-                    lines.append(f"- 越限/异常测点数：`{al.get('returned', 0)}`")
+                    item4 = f"越限/异常测点数：`{al.get('returned', 0)}`"
                     fl = run_ro("polar_sim_list_faults", {}) or {}
-                    lines.append(f"- 当前注入故障：设备故障 `{len(fl.get('device_faults') or [])}` 项，量测故障 `{len(fl.get('measurement_faults') or [])}` 项")
+                    item5 = f"当前注入故障：设备故障 `{len(fl.get('device_faults') or [])}` 项，量测故障 `{len(fl.get('measurement_faults') or [])}` 项"
+                    lines.append(f"- {item4}")
+                    lines.append(f"- {item5}")
+                    plain_bullets.extend([item4.replace("`", ""), item5.replace("`", "")])
         else:
             st = run_ro("polar_trainee_get_status", {}) or {}
             recv = st.get("receive_state") if isinstance(st, Mapping) else {}
-            lines.append(f"- 学员端接收态：`{'接收中' if (recv or {}).get('active') else '未接收'}` | 上游地址：`{(recv or {}).get('teacher_api_base') or '--'}`")
+            item1 = f"学员端接收态：`{'接收中' if (recv or {}).get('active') else '未接收'}` | 上游地址：`{(recv or {}).get('teacher_api_base') or '--'}`"
+            lines.append(f"- {item1}")
+            plain_bullets.append(item1.replace("`", ""))
+            kpi_rows.append(("接收状态", "接收中" if (recv or {}).get("active") else "未接收"))
             ren = run_ro("polar_trainee_get_renewable_state", {}) or {}
             if isinstance(ren, Mapping) and not ren.get("error"):
-                lines.append(f"- 新能源控制：模式 `{ren.get('loopMode') or ren.get('loop_mode') or '--'}` | 运行态 `{ren.get('runState') or ren.get('run_state') or '--'}`")
+                mode_v = str(ren.get("loopMode") or ren.get("loop_mode") or "--")
+                state_v = str(ren.get("runState") or ren.get("run_state") or "--")
+                item2 = f"新能源控制：模式 `{mode_v}` | 运行态 `{state_v}`"
+                lines.append(f"- {item2}")
+                plain_bullets.append(item2.replace("`", ""))
+                kpi_rows.extend([("控制模式", mode_v), ("运行态", state_v)])
             if any(k in text for k in ("演练", "得分", "考题", "drill")):
                 dr = run_ro("polar_trainee_get_drill_status", {}) or {}
                 active = dr.get("active_session") if isinstance(dr, Mapping) else None
-                lines.append(f"- 演练发现：`{active.get('title') if isinstance(active, Mapping) else '当前无进行中场次'}`")
+                item3 = f"演练发现：`{active.get('title') if isinstance(active, Mapping) else '当前无进行中场次'}`"
+                lines.append(f"- {item3}")
+                plain_bullets.append(item3.replace("`", ""))
+                kpi_rows.append(("演练场次", str(active.get("title") if isinstance(active, Mapping) else "无")))
+
+        if str(output_format or "").strip().lower() == "html":
+            html_doc = self._build_local_fallback_html(
+                text,
+                kpi_rows or [("模式", "本地只读诊断"), ("采集步数", str(len(traces)))],
+                plain_bullets or ["已完成本地只读诊断采集。"],
+                traces,
+            )
+            lines.append("\n```html\n" + html_doc + "\n```")
 
         lines.append("\n> 点击右上角 **「配置」** 填入 DeepSeek API Key（或设置环境变量 `DEEPSEEK_API_KEY`），即可解锁 DeepSeek 自由自然语言推理、多轮深度诊断与带高危审批的智能代操作。")
         return {
@@ -1232,6 +1518,10 @@ class PolarAiHarness:
             "trace": traces,
             "pending_approvals": [],
             "suggested_pages": nav_pages,
+            "applied_steers": [],
+            "status": "completed",
+            "cancelled": False,
+            "output_format": "html" if str(output_format or "").strip().lower() == "html" else "markdown",
             "mode": "local_fallback",
             "refresh_ui": False,
         }
@@ -1241,23 +1531,33 @@ class PolarAiHarness:
         *,
         message: str,
         session_id: Optional[str] = None,
+        client_id: Optional[str] = None,
+        req_id: Optional[str] = None,
+        output_format: str = "markdown",
         context: Optional[Mapping[str, Any]] = None,
     ) -> dict[str, Any]:
-        """执行一轮 DeepSeek + Harness 智能对话与多步工具调用循环。"""
+        """执行一轮 DeepSeek + Harness 智能对话与多步工具调用循环（多人独立会话零阻塞）。"""
         user_text = str(message or "").strip()
         if not user_text:
             raise ValueError("请输入您想让 AI 助手处理的问题或指令。")
 
-        sid, sess = self._get_or_create_session(session_id)
+        eff_fmt = "html" if str(output_format or "").strip().lower() == "html" else "markdown"
+        sid, eff_cid, sess = self._get_or_create_session(session_id, client_id)
+        eff_rid = str(req_id or "").strip() or f"req-{uuid.uuid4().hex[:10]}"
         ctx = dict(context or {})
-        sess["context"] = ctx
+
+        with sess["lock"]:
+            sess["context"] = ctx
+            sess["updated_at"] = time.time()
 
         if not self._effective_api_key():
-            fallback = self._local_fallback_reply(user_text, ctx)
+            fallback = self._local_fallback_reply(user_text, ctx, output_format=eff_fmt)
             fallback["session_id"] = sid
+            fallback["client_id"] = eff_cid
+            fallback["req_id"] = eff_rid
             return fallback
 
-        with self._lock:
+        with sess["lock"]:
             messages: list[dict[str, Any]] = list(sess["messages"])
             messages.append({"role": "user", "content": user_text})
             # 限制历史窗口防上下文膨胀（保留最近 24 条消息）
@@ -1265,33 +1565,51 @@ class PolarAiHarness:
                 messages = messages[-24:]
             sess["messages"] = messages
 
-        return self._run_harness_loop(sid, sess, ctx)
+        return self._run_harness_loop(
+            sid,
+            eff_cid,
+            eff_rid,
+            sess,
+            ctx,
+            output_format=eff_fmt,
+        )
 
     def approve(
         self,
         *,
         approval_id: str,
         decision: str,
+        client_id: Optional[str] = None,
+        req_id: Optional[str] = None,
     ) -> dict[str, Any]:
         """处理用户对高危工具调用的审批决策（approve / reject）并恢复 Harness 续跑。"""
         aid = str(approval_id or "").strip()
         dec = str(decision or "").strip().lower()
+        cid = str(client_id or "").strip()
         if dec not in {"approve", "reject"}:
             raise ValueError("decision 必须为 'approve' 或 'reject'")
 
         with self._lock:
-            rec = self._approvals.pop(aid, None)
+            rec = self._approvals.get(aid)
             if rec is None:
                 raise KeyError(f"审批单不存在或已过期：{aid}")
-            sid = rec["session_id"]
+            if cid and rec.get("client_id") and rec.get("client_id") != cid:
+                raise PermissionError("无权审批其他操作员提交的高危控机申请")
+            self._approvals.pop(aid, None)
+            sid = str(rec["session_id"])
+            eff_cid = str(rec.get("client_id") or cid or f"anon-{sid}")
             sess = self._sessions.get(sid)
             if sess is None:
                 raise KeyError(f"关联会话已重置：{sid}")
+
+        with sess["lock"]:
             ctx = dict(sess.get("context") or {})
 
         tool_name = rec["tool_name"]
         tool_call_id = rec["tool_call_id"]
         tool_args = rec["arguments"]
+        eff_fmt = str(rec.get("output_format") or "markdown")
+        eff_rid = str(req_id or "").strip() or f"appr-run-{uuid.uuid4().hex[:8]}"
         tool = self._tools.get(tool_name)
         trace_item: dict[str, Any]
         refresh_ui = False
@@ -1338,30 +1656,47 @@ class PolarAiHarness:
                     "error": str(exc),
                 }
 
-        with self._lock:
+        with sess["lock"]:
             sess["messages"].append({
                 "role": "tool",
                 "tool_call_id": tool_call_id,
                 "content": _truncate_json(tool_output),
             })
 
-        # 如存在同一轮其他并行待审调用先返回待审；否则继续 DeepSeek 推理收尾
-        res = self._run_harness_loop(
+        return self._run_harness_loop(
             sid,
+            eff_cid,
+            eff_rid,
             sess,
             ctx,
+            output_format=eff_fmt,
             initial_traces=[trace_item],
             initial_pages=suggested_pages,
             initial_refresh=refresh_ui,
         )
-        return res
+
+    def _drain_pending_steers(self, run_state: dict[str, Any], sess: dict[str, Any]) -> list[str]:
+        """线程安全地提取该在途任务收到的实时插队补充指令，并写入当前会话消息。"""
+        with self._lock:
+            if not run_state["pending_steers"]:
+                return []
+            pulled = list(run_state["pending_steers"])
+            run_state["pending_steers"].clear()
+            run_state["applied_steers"].extend(pulled)
+        with sess["lock"]:
+            for note in pulled:
+                sess["messages"].append({"role": "user", "content": f"[操作员实时补充/修正] {note}"})
+        return pulled
 
     def _run_harness_loop(
         self,
         sid: str,
+        client_id: str,
+        req_id: str,
         sess: dict[str, Any],
         ctx: dict[str, Any],
         *,
+        output_format: str = "markdown",
         initial_traces: Optional[list[dict[str, Any]]] = None,
         initial_pages: Optional[list[str]] = None,
         initial_refresh: bool = False,
@@ -1371,6 +1706,17 @@ class PolarAiHarness:
         refresh_ui = bool(initial_refresh)
         reasoning_parts: list[str] = []
         seen_signatures: set[str] = set()
+        eff_fmt = "html" if str(output_format or "").strip().lower() == "html" else "markdown"
+
+        run_state: dict[str, Any] = {
+            "req_id": req_id,
+            "client_id": client_id,
+            "session_id": sid,
+            "cancel_event": threading.Event(),
+            "pending_steers": [],
+            "applied_steers": [],
+            "started_at": time.time(),
+        }
 
         with self._lock:
             api_key = self._effective_api_key()
@@ -1378,163 +1724,227 @@ class PolarAiHarness:
             model = self._config["model"]
             max_steps = int(self._config.get("max_steps") or 8)
             temperature = float(self._config.get("temperature") or 0.2)
+            self._active_runs[req_id] = run_state
 
         tool_schemas = [t.to_openai_schema() for t in self._tools.values()]
-        system_msg = {"role": "system", "content": self._build_system_prompt(ctx)}
+        system_msg = {"role": "system", "content": self._build_system_prompt(ctx, output_format=eff_fmt)}
+
+        def make_cancelled_resp() -> dict[str, Any]:
+            with self._lock:
+                steers_done = list(run_state["applied_steers"])
+            return {
+                "session_id": sid,
+                "client_id": client_id,
+                "req_id": req_id,
+                "reply": "任务已由操作员中止。",
+                "reasoning": "\n\n".join(reasoning_parts),
+                "trace": traces,
+                "pending_approvals": [],
+                "suggested_pages": suggested_pages,
+                "applied_steers": steers_done,
+                "status": "cancelled",
+                "cancelled": True,
+                "output_format": eff_fmt,
+                "mode": "deepseek",
+                "model": model,
+                "refresh_ui": refresh_ui,
+            }
 
         final_reply = ""
-        for _step in range(max_steps):
-            with self._lock:
-                req_messages = [system_msg] + list(sess["messages"])
+        try:
+            for _step in range(max_steps):
+                if run_state["cancel_event"].is_set():
+                    return make_cancelled_resp()
 
-            resp = self._llm.chat_completions(
-                api_key=api_key,
-                base_url=base_url,
-                model=model,
-                messages=req_messages,
-                tools=tool_schemas,
-                temperature=temperature,
-            )
-            choices = resp.get("choices") if isinstance(resp, Mapping) else None
-            if not isinstance(choices, list) or not choices:
-                raise RuntimeError("DeepSeek 返回空 choices")
-            msg = choices[0].get("message") if isinstance(choices[0], Mapping) else {}
-            if not isinstance(msg, Mapping):
-                msg = {}
+                self._drain_pending_steers(run_state, sess)
 
-            content = str(msg.get("content") or "").strip()
-            reasoning = str(msg.get("reasoning_content") or "").strip()
-            if reasoning:
-                reasoning_parts.append(reasoning)
-            tool_calls = msg.get("tool_calls") if isinstance(msg.get("tool_calls"), list) else []
+                with sess["lock"]:
+                    req_messages = [system_msg] + list(sess["messages"])
 
-            assistant_entry: dict[str, Any] = {"role": "assistant", "content": content}
-            if tool_calls:
-                assistant_entry["tool_calls"] = tool_calls
-            with self._lock:
-                sess["messages"].append(assistant_entry)
+                resp = self._llm.chat_completions(
+                    api_key=api_key,
+                    base_url=base_url,
+                    model=model,
+                    messages=req_messages,
+                    tools=tool_schemas,
+                    temperature=temperature,
+                )
 
-            if not tool_calls:
-                final_reply = content
-                break
+                if run_state["cancel_event"].is_set():
+                    return make_cancelled_resp()
 
-            # 逐个校验工具调用：只读/无需审批的立即执行；高危工具挂起审批
-            pending_approvals: list[dict[str, Any]] = []
-            for tc in tool_calls:
-                tc_id = str(tc.get("id") or f"call_{uuid.uuid4().hex[:8]}")
-                fn_obj = tc.get("function") if isinstance(tc.get("function"), Mapping) else {}
-                t_name = str(fn_obj.get("name") or "").strip()
-                raw_args = fn_obj.get("arguments")
-                try:
-                    t_args = json.loads(raw_args) if isinstance(raw_args, str) and raw_args.strip() else (dict(raw_args) if isinstance(raw_args, Mapping) else {})
-                except Exception:
-                    t_args = {}
+                choices = resp.get("choices") if isinstance(resp, Mapping) else None
+                if not isinstance(choices, list) or not choices:
+                    raise RuntimeError("DeepSeek 返回空 choices")
+                msg = choices[0].get("message") if isinstance(choices[0], Mapping) else {}
+                if not isinstance(msg, Mapping):
+                    msg = {}
 
-                tool = self._tools.get(t_name)
-                if tool is None:
-                    err_out = {"error": f"工具不存在或当前端角色无权限调用：{t_name}"}
-                    traces.append({"tool": t_name, "title": t_name, "risk_level": "unknown", "status": "error", "elapsed_ms": 0.0, "arguments": t_args, "error": err_out["error"]})
+                content = str(msg.get("content") or "").strip()
+                reasoning = str(msg.get("reasoning_content") or "").strip()
+                if reasoning:
+                    reasoning_parts.append(reasoning)
+                tool_calls = msg.get("tool_calls") if isinstance(msg.get("tool_calls"), list) else []
+
+                assistant_entry: dict[str, Any] = {"role": "assistant", "content": content}
+                if tool_calls:
+                    assistant_entry["tool_calls"] = tool_calls
+                with sess["lock"]:
+                    sess["messages"].append(assistant_entry)
+                    sess["updated_at"] = time.time()
+
+                if not tool_calls:
+                    # 若在 LLM 生成最终答案期间收到了实时插队指令，立即吸收并续跑一轮
+                    if self._drain_pending_steers(run_state, sess):
+                        continue
+                    final_reply = content
+                    break
+
+                # 逐个校验工具调用：只读/无需审批的立即执行；高危工具挂起审批
+                pending_approvals: list[dict[str, Any]] = []
+                for tc in tool_calls:
+                    if run_state["cancel_event"].is_set():
+                        return make_cancelled_resp()
+
+                    tc_id = str(tc.get("id") or f"call_{uuid.uuid4().hex[:8]}")
+                    fn_obj = tc.get("function") if isinstance(tc.get("function"), Mapping) else {}
+                    t_name = str(fn_obj.get("name") or "").strip()
+                    raw_args = fn_obj.get("arguments")
+                    try:
+                        t_args = json.loads(raw_args) if isinstance(raw_args, str) and raw_args.strip() else (dict(raw_args) if isinstance(raw_args, Mapping) else {})
+                    except Exception:
+                        t_args = {}
+
+                    tool = self._tools.get(t_name)
+                    if tool is None:
+                        err_out = {"error": f"工具不存在或当前端角色无权限调用：{t_name}"}
+                        traces.append({"tool": t_name, "title": t_name, "risk_level": "unknown", "status": "error", "elapsed_ms": 0.0, "arguments": t_args, "error": err_out["error"]})
+                        with sess["lock"]:
+                            sess["messages"].append({"role": "tool", "tool_call_id": tc_id, "content": _truncate_json(err_out)})
+                        continue
+
+                    if self._needs_approval(tool):
+                        aid = f"appr-{uuid.uuid4().hex[:8]}"
+                        record = {
+                            "approval_id": aid,
+                            "session_id": sid,
+                            "client_id": client_id,
+                            "output_format": eff_fmt,
+                            "tool_call_id": tc_id,
+                            "tool_name": tool.name,
+                            "title": tool.title,
+                            "description": tool.description,
+                            "risk_level": tool.risk_level,
+                            "arguments": t_args,
+                            "created_at": time.time(),
+                        }
+                        with self._lock:
+                            self._approvals[aid] = record
+                        pending_approvals.append({
+                            "approval_id": aid,
+                            "tool_name": tool.name,
+                            "title": tool.title,
+                            "description": tool.description,
+                            "risk_level": tool.risk_level,
+                            "arguments": t_args,
+                        })
+                        traces.append({
+                            "tool": tool.name,
+                            "title": tool.title,
+                            "risk_level": tool.risk_level,
+                            "status": "pending_approval",
+                            "elapsed_ms": 0.0,
+                            "arguments": t_args,
+                        })
+                        continue
+
+                    # 防同参死循环护栏
+                    sig = f"{tool.name}:{json.dumps(t_args, sort_keys=True, ensure_ascii=False)}"
+                    if sig in seen_signatures:
+                        dup_out = {"warning": "本轮已执行过相同参数的只读查询，请直接基于已有结果汇总答复。"}
+                        with sess["lock"]:
+                            sess["messages"].append({"role": "tool", "tool_call_id": tc_id, "content": _truncate_json(dup_out)})
+                        continue
+                    seen_signatures.add(sig)
+
+                    t0 = time.monotonic()
+                    try:
+                        t_res = tool.handler(t_args, ctx)
+                        if tool.risk_level != "read_only":
+                            refresh_ui = True
+                        if tool.suggested_page and tool.suggested_page not in suggested_pages:
+                            suggested_pages.append(tool.suggested_page)
+                        traces.append({
+                            "tool": tool.name,
+                            "title": tool.title,
+                            "risk_level": tool.risk_level,
+                            "status": "ok",
+                            "elapsed_ms": round((time.monotonic() - t0) * 1000, 1),
+                            "arguments": t_args,
+                            "result": t_res,
+                        })
+                        with sess["lock"]:
+                            sess["messages"].append({"role": "tool", "tool_call_id": tc_id, "content": _truncate_json(t_res)})
+                    except Exception as exc:
+                        err_payload = {"error": str(exc)}
+                        traces.append({
+                            "tool": tool.name,
+                            "title": tool.title,
+                            "risk_level": tool.risk_level,
+                            "status": "error",
+                            "elapsed_ms": round((time.monotonic() - t0) * 1000, 1),
+                            "arguments": t_args,
+                            "error": str(exc),
+                        })
+                        with sess["lock"]:
+                            sess["messages"].append({"role": "tool", "tool_call_id": tc_id, "content": _truncate_json(err_payload)})
+
+                if run_state["cancel_event"].is_set():
+                    return make_cancelled_resp()
+
+                if pending_approvals:
                     with self._lock:
-                        sess["messages"].append({"role": "tool", "tool_call_id": tc_id, "content": _truncate_json(err_out)})
-                    continue
-
-                if self._needs_approval(tool):
-                    aid = f"appr-{uuid.uuid4().hex[:8]}"
-                    record = {
-                        "approval_id": aid,
+                        steers_done = list(run_state["applied_steers"])
+                    return {
                         "session_id": sid,
-                        "tool_call_id": tc_id,
-                        "tool_name": tool.name,
-                        "title": tool.title,
-                        "description": tool.description,
-                        "risk_level": tool.risk_level,
-                        "arguments": t_args,
-                        "created_at": time.time(),
-                    }
-                    with self._lock:
-                        self._approvals[aid] = record
-                    pending_approvals.append({
-                        "approval_id": aid,
-                        "tool_name": tool.name,
-                        "title": tool.title,
-                        "description": tool.description,
-                        "risk_level": tool.risk_level,
-                        "arguments": t_args,
-                    })
-                    traces.append({
-                        "tool": tool.name,
-                        "title": tool.title,
-                        "risk_level": tool.risk_level,
+                        "client_id": client_id,
+                        "req_id": req_id,
+                        "reply": content or "已规划以下高危控机/写操作，请核对参数后点击「确认执行」或「拒绝」：",
+                        "reasoning": "\n\n".join(reasoning_parts),
+                        "trace": traces,
+                        "pending_approvals": pending_approvals,
+                        "suggested_pages": suggested_pages,
+                        "applied_steers": steers_done,
                         "status": "pending_approval",
-                        "elapsed_ms": 0.0,
-                        "arguments": t_args,
-                    })
-                    continue
+                        "cancelled": False,
+                        "output_format": eff_fmt,
+                        "mode": "deepseek",
+                        "model": model,
+                        "refresh_ui": refresh_ui,
+                    }
+            else:
+                final_reply = final_reply or "已达到单轮最大工具执行步数上限，请查看上方执行轨迹或补充下一步指令。"
 
-                # 防同参死循环护栏
-                sig = f"{tool.name}:{json.dumps(t_args, sort_keys=True, ensure_ascii=False)}"
-                if sig in seen_signatures:
-                    dup_out = {"warning": "本轮已执行过相同参数的只读查询，请直接基于已有结果汇总答复。"}
-                    with self._lock:
-                        sess["messages"].append({"role": "tool", "tool_call_id": tc_id, "content": _truncate_json(dup_out)})
-                    continue
-                seen_signatures.add(sig)
-
-                t0 = time.monotonic()
-                try:
-                    t_res = tool.handler(t_args, ctx)
-                    if tool.risk_level != "read_only":
-                        refresh_ui = True
-                    if tool.suggested_page and tool.suggested_page not in suggested_pages:
-                        suggested_pages.append(tool.suggested_page)
-                    traces.append({
-                        "tool": tool.name,
-                        "title": tool.title,
-                        "risk_level": tool.risk_level,
-                        "status": "ok",
-                        "elapsed_ms": round((time.monotonic() - t0) * 1000, 1),
-                        "arguments": t_args,
-                        "result": t_res,
-                    })
-                    with self._lock:
-                        sess["messages"].append({"role": "tool", "tool_call_id": tc_id, "content": _truncate_json(t_res)})
-                except Exception as exc:
-                    err_payload = {"error": str(exc)}
-                    traces.append({
-                        "tool": tool.name,
-                        "title": tool.title,
-                        "risk_level": tool.risk_level,
-                        "status": "error",
-                        "elapsed_ms": round((time.monotonic() - t0) * 1000, 1),
-                        "arguments": t_args,
-                        "error": str(exc),
-                    })
-                    with self._lock:
-                        sess["messages"].append({"role": "tool", "tool_call_id": tc_id, "content": _truncate_json(err_payload)})
-
-            if pending_approvals:
-                return {
-                    "session_id": sid,
-                    "reply": content or "已规划以下高危控机/写操作，请核对参数后点击「确认执行」或「拒绝」：",
-                    "reasoning": "\n\n".join(reasoning_parts),
-                    "trace": traces,
-                    "pending_approvals": pending_approvals,
-                    "suggested_pages": suggested_pages,
-                    "mode": "deepseek",
-                    "model": model,
-                    "refresh_ui": refresh_ui,
-                }
-        else:
-            final_reply = final_reply or "已达到单轮最大工具执行步数上限，请查看上方执行轨迹或补充下一步指令。"
-
-        return {
-            "session_id": sid,
-            "reply": final_reply,
-            "reasoning": "\n\n".join(reasoning_parts),
-            "trace": traces,
-            "pending_approvals": [],
-            "suggested_pages": suggested_pages,
-            "mode": "deepseek",
-            "model": model,
-            "refresh_ui": refresh_ui,
-        }
+            with self._lock:
+                steers_done = list(run_state["applied_steers"])
+            return {
+                "session_id": sid,
+                "client_id": client_id,
+                "req_id": req_id,
+                "reply": final_reply,
+                "reasoning": "\n\n".join(reasoning_parts),
+                "trace": traces,
+                "pending_approvals": [],
+                "suggested_pages": suggested_pages,
+                "applied_steers": steers_done,
+                "status": "completed",
+                "cancelled": False,
+                "output_format": eff_fmt,
+                "mode": "deepseek",
+                "model": model,
+                "refresh_ui": refresh_ui,
+            }
+        finally:
+            with self._lock:
+                if self._active_runs.get(req_id) is run_state:
+                    self._active_runs.pop(req_id, None)
