@@ -32,7 +32,7 @@ ClockStateChecker = Callable[[str, int, str, float], str]
 
 CHILD_LOG_MAX_BYTES = 5 * 1024 * 1024
 CHILD_LOG_BACKUP_COUNT = 3
-DEFAULT_HEALTH_CACHE_TTL_SECONDS = 0.8
+DEFAULT_HEALTH_CACHE_TTL_SECONDS = 2.0
 
 
 def _safe_model_id(value: Any) -> str:
@@ -411,8 +411,26 @@ class SimulatorClusterManager:
 
     @staticmethod
     def _port_is_open(host: str, port: int) -> bool:
+        """检测目标端口是否已有进程监听。
+
+        对本机回环地址优先用 bind() 探测占用（Windows 下耗时 <0.1ms），
+        避免 connect() 探测空闲端口时白等满 150ms 超时。
+        """
+        norm_host = str(host or "127.0.0.1").strip()
+        if norm_host in {"127.0.0.1", "localhost", "0.0.0.0", ""}:
+            bind_host = "127.0.0.1" if norm_host in {"localhost", ""} else norm_host
+            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            try:
+                if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+                sock.bind((bind_host, int(port)))
+                return False
+            except OSError:
+                return True
+            finally:
+                sock.close()
         try:
-            with socket.create_connection((host, port), timeout=0.15):
+            with socket.create_connection((norm_host, int(port)), timeout=0.15):
                 return True
         except OSError:
             return False

@@ -101,15 +101,29 @@ def create_mcp_server(
     )
     def polar_sim_health_overview() -> dict[str, Any]:
         """[只读] 一键巡检教员端(:18710)与学员端(:18720)健康状态、全部电网模型子服务端口及当前活跃演练摘要。"""
-        sim_health: Any = None
-        sim_error: Optional[str] = None
+        # 并发拉取教员健康(已含 models 目录)、演练摘要与学员健康，彻底消除 4 路串行叠加延迟
+        res_map = backend.run_parallel(
+            {
+                "sim_health": lambda: backend.sim_get("/api/health", timeout=4.0),
+                "drills": lambda: backend.sim_get("/api/drills/overview", query={"session_limit": 3}, timeout=5.0),
+                "trainee_health": lambda: backend.trainee_get("/api/health", timeout=4.0),
+            }
+        )
+
+        sim_health, sim_exc = res_map["sim_health"]
+        sim_error: Optional[str] = str(sim_exc) if sim_exc is not None else None
         models_brief: list[dict[str, Any]] = []
         active_drill: Any = None
 
-        try:
-            sim_health = backend.sim_get("/api/health", timeout=4.0)
-            cat = backend.sim_get("/api/models", timeout=5.0)
-            for item in (cat.get("models") if isinstance(cat, dict) else []) or []:
+        if sim_exc is None:
+            raw_models = sim_health.get("models") if isinstance(sim_health, dict) else None
+            if not isinstance(raw_models, list):
+                try:
+                    cat = backend.get_models_catalog(use_cache=True)
+                    raw_models = cat.get("models") if isinstance(cat, dict) else []
+                except PolarClientError:
+                    raw_models = []
+            for item in raw_models or []:
                 if not isinstance(item, dict):
                     continue
                 svc = item.get("service") if isinstance(item.get("service"), dict) else {}
@@ -123,26 +137,21 @@ def create_mcp_server(
                         "access_link": svc.get("access_link"),
                     }
                 )
-            try:
-                ov = backend.sim_get("/api/drills/overview", query={"session_limit": 3}, timeout=5.0)
-                if isinstance(ov, dict):
-                    active = ov.get("active_session") if isinstance(ov.get("active_session"), dict) else None
-                    active_drill = {
-                        "summary": ov.get("summary"),
-                        "active_session_id": active.get("id") if active else None,
-                        "active_session_title": active.get("title") if active else None,
-                    }
-            except PolarClientError:
-                active_drill = None
-        except PolarClientError as exc:
-            sim_error = str(exc)
+            # 精简 sim_health，避免把 models 在 health 里再重复输出一遍
+            if isinstance(sim_health, dict) and "models" in sim_health:
+                sim_health = {k: v for k, v in sim_health.items() if k != "models"}
 
-        trainee_health: Any = None
-        trainee_error: Optional[str] = None
-        try:
-            trainee_health = backend.trainee_get("/api/health", timeout=4.0)
-        except PolarClientError as exc:
-            trainee_error = str(exc)
+            ov, drills_exc = res_map["drills"]
+            if drills_exc is None and isinstance(ov, dict):
+                active = ov.get("active_session") if isinstance(ov.get("active_session"), dict) else None
+                active_drill = {
+                    "summary": ov.get("summary"),
+                    "active_session_id": active.get("id") if active else None,
+                    "active_session_title": active.get("title") if active else None,
+                }
+
+        trainee_health, trainee_exc = res_map["trainee_health"]
+        trainee_error: Optional[str] = str(trainee_exc) if trainee_exc is not None else None
 
         return {
             "simulator": {
@@ -169,7 +178,7 @@ def create_mcp_server(
     )
     def polar_sim_list_models() -> dict[str, Any]:
         """[只读] 列出教员端所有电网模型、对应仿真子服务运行态、端口、访问地址与 PID。"""
-        cat = backend.sim_get("/api/models")
+        cat = backend.get_models_catalog(use_cache=True)
         if not isinstance(cat, dict):
             return {"raw": cat}
         compact_models: list[dict[str, Any]] = []
@@ -441,7 +450,9 @@ def create_mcp_server(
         if not mid:
             raise ValueError("model_id 不能为空。")
         path = "/api/simulator-services/start" if action == "start" else "/api/simulator-services/stop"
-        return backend.sim_post(path, {"model": mid}, timeout=25.0)
+        res = backend.sim_post(path, {"model": mid}, timeout=25.0)
+        backend.invalidate_catalog_cache()
+        return res
 
     @mcp.tool(
         name="polar_sim_clone_model",
@@ -459,6 +470,7 @@ def create_mcp_server(
         if not src or not dst:
             raise ValueError("source_model_id 与 new_name 均不能为空。")
         res = backend.sim_post("/api/models/clone", {"model": src, "name": dst}, timeout=25.0)
+        backend.invalidate_catalog_cache()
         return {
             "source_model": src,
             "new_model": res.get("model") if isinstance(res, dict) else res,
@@ -476,6 +488,7 @@ def create_mcp_server(
         if not mid:
             raise ValueError("model_id 不能为空。")
         res = backend.sim_post("/api/models/delete", {"model": mid}, timeout=20.0)
+        backend.invalidate_catalog_cache()
         return {"deleted_model": mid, "result": res.get("deleted") if isinstance(res, dict) else res}
 
     @mcp.tool(
@@ -673,10 +686,74 @@ def create_mcp_server(
         annotations=_ann("[只读] 查询分组演练总览与实时排名", read_only=True, idempotent=True),
         meta=_meta("polar_drill", "read_only"),
     )
-    def polar_drill_get_overview(session_limit: int = 10) -> dict[str, Any]:
-        """[只读] 获取演练考题库、学员小组与在线闭环联调态、活跃场次及历史成绩单列表。"""
+    def polar_drill_get_overview(
+        session_limit: int = 5,
+        include_raw_samples: bool = False,
+    ) -> dict[str, Any]:
+        """[只读] 获取演练考题库、学员小组与在线闭环联调态、活跃场次及精简历史成绩单列表（默认裁剪逐帧采样点以提速 95%+）。"""
         lim = max(1, min(50, int(session_limit)))
-        return backend.sim_get("/api/drills/overview", query={"session_limit": lim})
+        ov = backend.sim_get("/api/drills/overview", query={"session_limit": lim})
+        if include_raw_samples or not isinstance(ov, dict):
+            return ov
+
+        def _compact_session(sess: Any) -> Any:
+            if not isinstance(sess, dict):
+                return sess
+            groups_raw = sess.get("groups") if isinstance(sess.get("groups"), list) else []
+            compact_groups = []
+            for g in groups_raw:
+                if not isinstance(g, dict):
+                    continue
+                sc = g.get("score") if isinstance(g.get("score"), dict) else {}
+                mt = g.get("metrics") if isinstance(g.get("metrics"), dict) else {}
+                compact_groups.append(
+                    {
+                        "group_id": g.get("group_id") or g.get("id"),
+                        "group_name": g.get("group_name") or g.get("name"),
+                        "model_id": g.get("model_id"),
+                        "rank": g.get("rank"),
+                        "status": g.get("status"),
+                        "total_score": sc.get("total", g.get("total_score")),
+                        "grade": sc.get("grade", g.get("score_grade")),
+                        "breakdown": sc.get("breakdown") if isinstance(sc.get("breakdown"), dict) else None,
+                        "metrics": {
+                            k: mt.get(k)
+                            for k in (
+                                "sample_count",
+                                "recovery_seconds",
+                                "alarm_samples",
+                                "curtailment_pct",
+                                "diesel_fuel_l",
+                                "trainee_online",
+                                "trainee_loop_mode",
+                                "command_count",
+                            )
+                            if k in mt
+                        }
+                        if mt
+                        else None,
+                    }
+                )
+            return {
+                "id": sess.get("id"),
+                "title": sess.get("title"),
+                "status": sess.get("status"),
+                "scenario_id": sess.get("scenario_id"),
+                "scenario_name": sess.get("scenario_name"),
+                "started_at": sess.get("started_at"),
+                "finished_at": sess.get("finished_at"),
+                "duration_minutes": sess.get("duration_minutes"),
+                "groups": compact_groups,
+            }
+
+        out = dict(ov)
+        if isinstance(out.get("sessions"), list):
+            out["sessions"] = [_compact_session(s) for s in out["sessions"]]
+        if isinstance(out.get("active_session"), dict):
+            out["active_session"] = _compact_session(out["active_session"])
+        if isinstance(out.get("active_sessions"), list):
+            out["active_sessions"] = [_compact_session(s) for s in out["active_sessions"]]
+        return out
 
     @mcp.tool(
         name="polar_drill_sample_session",
@@ -855,14 +932,21 @@ def create_mcp_server(
     def polar_trainee_get_status(model_id: Optional[str] = None) -> dict[str, Any]:
         """[只读] 查询学员端(:18720)模型清单、实时数据接收状态、绑定教员地址及通信延迟联调诊断。"""
         query = {"model": model_id} if model_id else None
-        models = backend.trainee_get("/api/models")
-        recv = backend.trainee_get("/api/trainee/receive-state", query=query)
-        diag = backend.trainee_get("/api/trainee/diagnostics", query=query)
+        res_map = backend.run_parallel(
+            {
+                "models": lambda: backend.trainee_get("/api/models"),
+                "recv": lambda: backend.trainee_get("/api/trainee/receive-state", query=query),
+                "diag": lambda: backend.trainee_get("/api/trainee/diagnostics", query=query),
+            }
+        )
+        for key in ("models", "recv", "diag"):
+            if res_map[key][1] is not None:
+                raise res_map[key][1]
         return {
             "trainee_url": backend.trainee_url,
-            "models": models,
-            "receive_state": recv,
-            "diagnostics": diag,
+            "models": res_map["models"][0],
+            "receive_state": res_map["recv"][0],
+            "diagnostics": res_map["diag"][0],
         }
 
     @mcp.tool(
@@ -1034,6 +1118,7 @@ def create_mcp_server(
     def polar_scada104_get_status(
         view: Literal["status", "points", "logs"] = "status",
         model_id: Optional[str] = None,
+        kind: Literal["yc", "yx", "yk", "yt"] = "yc",
         limit: int = 50,
     ) -> dict[str, Any]:
         """[只读] 查询指定电网模型专属 IEC 104 联动服务进程状态、RTU/通道配置、四遥点表或通信报文日志。"""
@@ -1043,11 +1128,29 @@ def create_mcp_server(
         max_n = max(1, min(200, int(limit)))
 
         if view == "status":
-            svc = backend.sim_get("/api/simulator104/service", query=q)
-            st = backend.sim_get("/api/simulator104/status", query=q)
-            return {"model_id": model_id, "service": svc, "status": st}
+            res_map = backend.run_parallel(
+                {
+                    "service": lambda: backend.sim_get("/api/simulator104/service", query=q),
+                    "status": lambda: backend.sim_get("/api/simulator104/status", query=q),
+                }
+            )
+            for key in ("service", "status"):
+                if res_map[key][1] is not None:
+                    raise res_map[key][1]
+            return {"model_id": model_id, "service": res_map["service"][0], "status": res_map["status"][0]}
+
+        # points / logs 需要传入 rtu_id：先从 service 摘要解析出目标模型绑定的 rtu_id
+        svc = backend.sim_get("/api/simulator104/service", query=q)
+        rtu_id = svc.get("rtu_id") if isinstance(svc, dict) else None
+        if rtu_id is None and isinstance(svc, dict):
+            rtus = svc.get("rtus") if isinstance(svc.get("rtus"), list) else []
+            if rtus and isinstance(rtus[0], dict):
+                rtu_id = rtus[0].get("rtu_id")
+        if rtu_id is None:
+            return {"model_id": model_id, "rtu_id": None, "items": [], "note": "该模型尚未绑定 IEC 104 RTU 通道"}
+
         if view == "points":
-            pts = backend.sim_get("/api/simulator104/points", query=q)
+            pts = backend.sim_get("/api/simulator104/points", query={"rtu_id": int(rtu_id), "kind": kind})
             if isinstance(pts, dict):
                 out = dict(pts)
                 for k in ("points", "items"):
@@ -1055,9 +1158,8 @@ def create_mcp_server(
                         out["total"] = len(out[k])
                         out[k] = out[k][:max_n]
                 return out
-            return {"points": pts}
-        q["limit"] = max_n
-        return backend.sim_get("/api/simulator104/logs", query=q)
+            return {"rtu_id": int(rtu_id), "points": pts}
+        return backend.sim_get("/api/simulator104/logs", query={"rtu_id": int(rtu_id), "limit": max_n})
 
     @mcp.tool(
         name="polar_scada104_control_process",

@@ -1778,17 +1778,37 @@ class EmbeddedScada104Host:
                     mapping[int(rid)] = str(info["model"])
         return mapping
 
-    def _point_counts_by_rtu(self) -> dict[int, dict[str, int]]:
+    def _point_counts_by_rtu(self, rtu_id: int | None = None) -> dict[int, dict[str, int]]:
+        """统计 RTU 四遥测点数，内置 3 秒轻量缓存避免频繁全表扫描争用 SQLite。"""
+        now = time.monotonic()
+        cache_key = int(rtu_id) if rtu_id is not None else -1
+        cache_map = getattr(self, "_point_counts_cache", None)
+        if cache_map is None:
+            cache_map = {}
+            self._point_counts_cache = cache_map
+        cached = cache_map.get(cache_key)
+        if cached is not None and (now - cached[0]) < 3.0:
+            return {rid: dict(v) for rid, v in cached[1].items()}
+
         counts: dict[int, dict[str, int]] = {}
         with self.store.connection() as con:
             for kind in KINDS:
-                for rid, cnt in con.execute(
-                    f"SELECT rtu_id, COUNT(*) FROM fes_{kind}_define GROUP BY rtu_id"
-                ):
-                    if rid is None:
-                        continue
-                    bucket = counts.setdefault(int(rid), {"yc": 0, "yx": 0, "yk": 0, "yt": 0})
-                    bucket[kind] = int(cnt or 0)
+                if rtu_id is not None:
+                    row = con.execute(
+                        f"SELECT COUNT(*) FROM fes_{kind}_define WHERE rtu_id=?",
+                        (int(rtu_id),),
+                    ).fetchone()
+                    bucket = counts.setdefault(int(rtu_id), {"yc": 0, "yx": 0, "yk": 0, "yt": 0})
+                    bucket[kind] = int((row[0] if row else 0) or 0)
+                else:
+                    for rid, cnt in con.execute(
+                        f"SELECT rtu_id, COUNT(*) FROM fes_{kind}_define GROUP BY rtu_id"
+                    ):
+                        if rid is None:
+                            continue
+                        bucket = counts.setdefault(int(rid), {"yc": 0, "yx": 0, "yk": 0, "yt": 0})
+                        bucket[kind] = int(cnt or 0)
+        cache_map[cache_key] = (now, {rid: dict(v) for rid, v in counts.items()})
         return counts
 
     def service_overview(self, rtu_id: int | None = None, *, model: str | None = None) -> dict:
@@ -1806,7 +1826,7 @@ class EmbeddedScada104Host:
                 effective_rtu_id = bound_rtu
 
         model_by_rtu = self._model_name_by_rtu()
-        counts_by_rtu = self._point_counts_by_rtu()
+        counts_by_rtu = {} if model_unbound else self._point_counts_by_rtu(rtu_id=effective_rtu_id)
         total_points_by_rtu = {rid: sum(v.values()) for rid, v in counts_by_rtu.items()}
 
         with self.store.connection() as con:

@@ -8,13 +8,20 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import os
+import threading
 import time
-from typing import Any, Mapping, Optional
+from typing import Any, Callable, Mapping, Optional
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit, urlunsplit
 from urllib.request import ProxyHandler, Request, build_opener
+
+try:
+    import httpx as _httpx
+except ImportError:  # pragma: no cover - 兼容未安装 httpx 的精简环境
+    _httpx = None  # type: ignore[assignment]
 
 DEFAULT_SIMULATOR_URL = "http://127.0.0.1:18710"
 DEFAULT_TRAINEE_URL = "http://127.0.0.1:18720"
@@ -65,12 +72,29 @@ class PolarClientError(RuntimeError):
 
 
 def _normalize_base_url(url: str, fallback: str) -> str:
+    """规范化基础地址，并将 localhost 统一转为 127.0.0.1 避免 Windows IPv6 2.2s 回退超时。"""
     raw = str(url or "").strip() or fallback
-    return raw.rstrip("/")
+    raw = raw.rstrip("/")
+    try:
+        parts = urlsplit(raw)
+        if parts.hostname and parts.hostname.lower() == "localhost":
+            netloc = f"127.0.0.1:{parts.port}" if parts.port else "127.0.0.1"
+            if parts.username:
+                auth = f"{parts.username}:{parts.password}@" if parts.password else f"{parts.username}@"
+                netloc = auth + netloc
+            raw = urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment)).rstrip("/")
+    except Exception:
+        pass
+    return raw
 
 
 class PolarBackendClient:
-    """面向 MCP Tool 的极地微电网双端与子服务统一客户端。"""
+    """面向 MCP Tool 的极地微电网双端与子服务统一客户端（持久 Keep-Alive 连接池 + 目录缓存）。"""
+
+    _parallel_pool = concurrent.futures.ThreadPoolExecutor(
+        max_workers=12,
+        thread_name_prefix="polar-mcp-io",
+    )
 
     def __init__(
         self,
@@ -78,6 +102,7 @@ class PolarBackendClient:
         trainee_url: Optional[str] = None,
         timeout: float = 12.0,
         http_fn: Any = None,
+        catalog_cache_ttl: float = 2.0,
     ) -> None:
         self.simulator_url = _normalize_base_url(
             simulator_url or os.environ.get("POLAR_SIMULATOR_URL", ""),
@@ -88,8 +113,61 @@ class PolarBackendClient:
             DEFAULT_TRAINEE_URL,
         )
         self.timeout = max(1.0, float(timeout))
-        self._opener = build_opener(ProxyHandler({}))
         self._http_fn = http_fn
+        self._tls = threading.local()
+        self._cache_lock = threading.RLock()
+        self._catalog_cache_ttl = max(0.0, float(catalog_cache_ttl))
+        self._catalog_cache: Optional[tuple[float, dict[str, Any]]] = None
+
+        self._httpx_client: Any = None
+        if self._http_fn is None and _httpx is not None:
+            self._httpx_client = _httpx.Client(
+                trust_env=False,
+                timeout=self.timeout,
+                limits=_httpx.Limits(
+                    max_connections=64,
+                    max_keepalive_connections=32,
+                    keepalive_expiry=60.0,
+                ),
+            )
+
+    def close(self) -> None:
+        if self._httpx_client is not None:
+            try:
+                self._httpx_client.close()
+            except Exception:
+                pass
+            self._httpx_client = None
+
+    def invalidate_catalog_cache(self) -> None:
+        with self._cache_lock:
+            self._catalog_cache = None
+
+    def _get_urllib_opener(self) -> Any:
+        opener = getattr(self._tls, "opener", None)
+        if opener is None:
+            opener = build_opener(ProxyHandler({}))
+            self._tls.opener = opener
+        return opener
+
+    def run_parallel(self, tasks: Mapping[str, Callable[[], Any]]) -> dict[str, tuple[Any, Optional[Exception]]]:
+        """并发执行多路独立后端请求，返回 {key: (value, exc)}，消除串行往返叠加延迟。"""
+        if not tasks:
+            return {}
+        if len(tasks) == 1:
+            k, fn = next(iter(tasks.items()))
+            try:
+                return {k: (fn(), None)}
+            except Exception as exc:
+                return {k: (None, exc)}
+        futs = {self._parallel_pool.submit(fn): k for k, fn in tasks.items()}
+        out: dict[str, tuple[Any, Optional[Exception]]] = {}
+        for fut, key in futs.items():
+            try:
+                out[key] = (fut.result(), None)
+            except Exception as exc:
+                out[key] = (None, exc)
+        return out
 
     def request_json(
         self,
@@ -101,8 +179,9 @@ class PolarBackendClient:
         payload: Optional[Mapping[str, Any]] = None,
         timeout: Optional[float] = None,
     ) -> Any:
-        """发送 JSON HTTP 请求并解析响应（绕过系统代理）。"""
-        url = f"{base_url.rstrip('/')}{path}"
+        """发送 JSON HTTP 请求并解析响应（Keep-Alive 复用连接池 + 绕过系统代理）。"""
+        norm_base = _normalize_base_url(base_url, base_url)
+        url = f"{norm_base}{path}"
         if query:
             clean_q = {k: v for k, v in query.items() if v is not None and str(v) != ""}
             if clean_q:
@@ -113,6 +192,57 @@ class PolarBackendClient:
         if self._http_fn is not None:
             return self._http_fn(url, method=method, payload=payload, timeout=req_timeout)
 
+        if self._httpx_client is not None:
+            headers = {"Accept": "application/json"}
+            content: Optional[bytes] = None
+            if payload is not None:
+                content = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                headers["Content-Type"] = "application/json; charset=utf-8"
+            try:
+                resp = self._httpx_client.request(
+                    method.upper(),
+                    url,
+                    content=content,
+                    headers=headers,
+                    timeout=req_timeout,
+                )
+            except _httpx.TimeoutException as exc:
+                raise PolarClientError(
+                    f"请求后端服务超时（{req_timeout:.1f}s）：{url}",
+                    status=504,
+                    url=url,
+                ) from exc
+            except _httpx.HTTPError as exc:
+                raise PolarClientError(
+                    f"无法连接到后端服务 {url}（请确认教员端 :18710 或学员端 :18720 已启动）：{exc}",
+                    status=0,
+                    url=url,
+                ) from exc
+
+            raw = resp.text
+            if resp.status_code >= 400:
+                err_obj: Any = None
+                err_msg = raw.strip() or resp.reason_phrase
+                if raw.strip():
+                    try:
+                        err_obj = json.loads(raw)
+                        if isinstance(err_obj, Mapping):
+                            err_msg = str(err_obj.get("error") or err_obj.get("message") or err_msg)
+                    except json.JSONDecodeError:
+                        pass
+                raise PolarClientError(
+                    f"后端接口返回 HTTP {resp.status_code}（{url}）：{err_msg}",
+                    status=int(resp.status_code),
+                    url=url,
+                    details=err_obj,
+                )
+            if not raw.strip():
+                return {}
+            try:
+                return json.loads(raw)
+            except json.JSONDecodeError:
+                return {"text": raw}
+
         body: Optional[bytes] = None
         headers = {"Accept": "application/json"}
         if payload is not None:
@@ -121,7 +251,7 @@ class PolarBackendClient:
 
         req = Request(url, data=body, headers=headers, method=method.upper())
         try:
-            with self._opener.open(req, timeout=req_timeout) as resp:
+            with self._get_urllib_opener().open(req, timeout=req_timeout) as resp:
                 raw = resp.read().decode("utf-8", errors="replace")
                 if not raw.strip():
                     return {}
@@ -131,7 +261,7 @@ class PolarBackendClient:
                     return {"text": raw}
         except HTTPError as exc:
             err_raw = exc.read().decode("utf-8", errors="replace") if exc.fp is not None else ""
-            err_obj: Any = None
+            err_obj = None
             err_msg = err_raw.strip() or exc.reason
             if err_raw.strip():
                 try:
@@ -168,7 +298,8 @@ class PolarBackendClient:
         timeout: Optional[float] = None,
     ) -> str:
         """发送 GET 请求并返回纯文本（用于 CSV / HTML 成绩单导出）。"""
-        url = f"{base_url.rstrip('/')}{path}"
+        norm_base = _normalize_base_url(base_url, base_url)
+        url = f"{norm_base}{path}"
         if query:
             clean_q = {k: v for k, v in query.items() if v is not None and str(v) != ""}
             if clean_q:
@@ -178,9 +309,21 @@ class PolarBackendClient:
         if self._http_fn is not None:
             res = self._http_fn(url, method="GET", payload=None, timeout=req_timeout)
             return res if isinstance(res, str) else json.dumps(res, ensure_ascii=False)
+        if self._httpx_client is not None:
+            try:
+                resp = self._httpx_client.get(url, headers={"Accept": "*/*"}, timeout=req_timeout)
+            except _httpx.HTTPError as exc:
+                raise PolarClientError(f"无法连接到后端服务 {url}：{exc}", status=0, url=url) from exc
+            if resp.status_code >= 400:
+                raise PolarClientError(
+                    f"下载文本失败 HTTP {resp.status_code}（{url}）：{resp.text.strip() or resp.reason_phrase}",
+                    status=int(resp.status_code),
+                    url=url,
+                )
+            return resp.text
         req = Request(url, headers={"Accept": "*/*"}, method="GET")
         try:
-            with self._opener.open(req, timeout=req_timeout) as resp:
+            with self._get_urllib_opener().open(req, timeout=req_timeout) as resp:
                 return resp.read().decode("utf-8", errors="replace")
         except HTTPError as exc:
             err_raw = exc.read().decode("utf-8", errors="replace") if exc.fp is not None else ""
@@ -224,6 +367,22 @@ class PolarBackendClient:
     ) -> Any:
         return self.request_json(self.trainee_url, path, method="POST", query=query, payload=payload or {}, timeout=timeout)
 
+    def get_models_catalog(self, *, use_cache: bool = True) -> dict[str, Any]:
+        """获取教员端模型目录，支持短 TTL 缓存消除每次模型工具重复查 /api/models。"""
+        if use_cache and self._http_fn is None and self._catalog_cache_ttl > 0.0:
+            now = time.monotonic()
+            with self._cache_lock:
+                if self._catalog_cache is not None and (now - self._catalog_cache[0]) < self._catalog_cache_ttl:
+                    return self._catalog_cache[1]
+        cat = self.sim_get("/api/models")
+        if isinstance(cat, Mapping):
+            out = dict(cat)
+            if self._http_fn is None and self._catalog_cache_ttl > 0.0:
+                with self._cache_lock:
+                    self._catalog_cache = (time.monotonic(), out)
+            return out
+        return {}
+
     def resolve_model_service(
         self,
         model_id: Optional[str] = None,
@@ -235,35 +394,49 @@ class PolarBackendClient:
         若未指定 `model_id`，优先返回首个正在运行的模型（否则返回目录首个模型）。
         若目标模型尚未运行且 `auto_start=True`，自动调用 `/api/simulator-services/start` 拉起并等待就绪。
         """
-        catalog = self.sim_get("/api/models")
+        catalog = self.get_models_catalog(use_cache=True)
         models = catalog.get("models") if isinstance(catalog, Mapping) else []
+        if not isinstance(models, list) or not models:
+            # 缓存空或过期时强制刷新一次
+            catalog = self.get_models_catalog(use_cache=False)
+            models = catalog.get("models") if isinstance(catalog, Mapping) else []
         if not isinstance(models, list) or not models:
             raise PolarClientError("教员端当前没有任何可用电网模型，请检查教员端模型目录。")
 
-        wanted = str(model_id or "").strip()
-        selected: Optional[dict[str, Any]] = None
-        if wanted:
-            for item in models:
-                if isinstance(item, Mapping) and (
-                    str(item.get("id") or "") == wanted or str(item.get("name") or "") == wanted
-                ):
-                    selected = dict(item)
-                    break
-            if selected is None:
-                avail = [str(m.get("id") or m.get("name") or "") for m in models if isinstance(m, Mapping)]
-                raise PolarClientError(f"未找到电网模型 '{wanted}'。当前可用模型：{', '.join(avail)}")
-        else:
+        def _pick(items: list[Any]) -> Optional[dict[str, Any]]:
+            wanted_id = str(model_id or "").strip()
+            if wanted_id:
+                for item in items:
+                    if isinstance(item, Mapping) and (
+                        str(item.get("id") or "") == wanted_id or str(item.get("name") or "") == wanted_id
+                    ):
+                        return dict(item)
+                return None
             running = next(
                 (
                     dict(m)
-                    for m in models
+                    for m in items
                     if isinstance(m, Mapping)
                     and isinstance(m.get("service"), Mapping)
                     and str(m["service"].get("state") or "") == "running"
                 ),
                 None,
             )
-            selected = running or dict(models[0])
+            return running or dict(items[0])
+
+        wanted = str(model_id or "").strip()
+        selected = _pick(models)
+        # 若缓存命中但目标未找到或未运行，强制直连刷新一次确认最新运行态
+        if selected is None or str((selected.get("service") or {}).get("state") or "stopped") != "running":
+            fresh_cat = self.get_models_catalog(use_cache=False)
+            fresh_models = fresh_cat.get("models") if isinstance(fresh_cat, Mapping) else []
+            if isinstance(fresh_models, list) and fresh_models:
+                models = fresh_models
+                selected = _pick(models)
+
+        if selected is None:
+            avail = [str(m.get("id") or m.get("name") or "") for m in models if isinstance(m, Mapping)]
+            raise PolarClientError(f"未找到电网模型 '{wanted}'。当前可用模型：{', '.join(avail)}")
 
         resolved_id = str(selected.get("id") or selected.get("name") or wanted)
         svc = selected.get("service") if isinstance(selected.get("service"), Mapping) else {}
@@ -274,19 +447,19 @@ class PolarBackendClient:
             if not auto_start:
                 raise PolarClientError(
                     f"模型 '{resolved_id}' 的仿真子服务当前状态为 '{state}'（未运行）。"
-                    f"可先调用 sim_control_model_service(model_id='{resolved_id}', action='start') 启动，"
+                    f"可先调用 polar_sim_control_service(model_id='{resolved_id}', action='start') 启动，"
                     f"或在调用时传 auto_start=True。"
                 )
             start_res = self.sim_post("/api/simulator-services/start", {"model": resolved_id}, timeout=20.0)
+            self.invalidate_catalog_cache()
             svc_after = start_res.get("service") if isinstance(start_res, Mapping) else {}
             if isinstance(svc_after, Mapping) and str(svc_after.get("state") or "") == "running" and svc_after.get("base_url"):
                 base_url = str(svc_after["base_url"]).strip()
                 selected["service"] = dict(svc_after)
             else:
-                # 轮询等待子服务完全就绪
                 deadline = time.monotonic() + 12.0
                 while time.monotonic() < deadline:
-                    cat2 = self.sim_get("/api/models")
+                    cat2 = self.get_models_catalog(use_cache=False)
                     for m in (cat2.get("models") if isinstance(cat2, Mapping) else []) or []:
                         if isinstance(m, Mapping) and str(m.get("id") or "") == resolved_id:
                             s2 = m.get("service") if isinstance(m.get("service"), Mapping) else {}
@@ -300,7 +473,7 @@ class PolarBackendClient:
                 if not base_url:
                     raise PolarClientError(f"自动启动模型 '{resolved_id}' 子服务超时，请检查教员端日志。")
 
-        return resolved_id, base_url.rstrip("/"), selected
+        return resolved_id, _normalize_base_url(base_url, base_url), selected
 
     def model_get(
         self,
