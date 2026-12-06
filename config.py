@@ -1,72 +1,215 @@
-"""极地微电网仿真平台全局配置模块（集中管理 workspace 与 scene 配置）。
+"""全平台统一格式运行配置模块（workspace + runtime + scene + host + port/ports）· SIMULATOR。
 
-所有业务模块、Web 启动入口、IEC104 网关、MCP 服务及命令行脚本均直接从本模块读取
-`workspace` 与 `scene` 配置，禁止在业务代码中硬编码数据目录或场景路径。
-
-配置解析优先级（由高到低）：
-1. 命令行显式参数：`--workspace`、`--scene`
-2. 进程环境变量：`SIMULATOR_WORKSPACE` / `POWER_SIMU_WORKSPACE`、`SIMULATOR_SCENE` / `POWER_SIMU_SCENE`
-3. 本文件 `config.py` 中的默认配置：`WORKSPACE`、`SCENE`
+结构约定：
+1. 【公共标准段】与全平台各模块格式完全一致，管理 ``WORKSPACE``、``RUNTIME``、``SCENE``、
+   ``HOST``、``PORT`` 与多服务 ``PORTS``（``simulator`` / ``first_service`` / ``trainee`` /
+   ``mcp`` / ``scada104_web`` / ``scada104_iec104``）；
+2. 【模块专有扩展段】完整保留仿真平台既有的 ``SERVICES``、``get_role_data_dir()``、
+   ``get_models_dir()``、``get_runtime_dir()``、``get_scada104_db_path()``、
+   ``get_service_url()``、``extract_workspace_scene_argv()``、``export_env_overrides()`` 等全部接口。
 """
 
 from __future__ import annotations
 
 import argparse
 import os
-from pathlib import Path
-from typing import Any, Mapping, Sequence
+import re
+import threading
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Any, Callable, Mapping, Sequence
 
-# 仓库根目录（默认锚定本 config.py 所在目录）
-REPO_ROOT: Path = Path(__file__).resolve().parent
+# ==================== 1. 公共基础配置（各模块仅修改以下默认值） ====================
+MODULE_NAME: str = "simulator"
+ENV_PREFIX: str = "SIMULATOR"
 
-# ==================== 1. Workspace 与 Scene 核心配置 ====================
+# 本模块仓库根目录（用于解析相对路径形式的 WORKSPACE）
+PROJECT_ROOT: Path = Path(__file__).resolve().parent
 
-# 工作空间根目录（支持相对 REPO_ROOT 的路径，如 "../workspace"，或绝对路径如 r"D:\codex\workspace"）
+# 默认工作区根目录（支持绝对路径，或相对于 PROJECT_ROOT 的相对路径）
 WORKSPACE: str = "../workspace"
 
-# 默认仿真场景（支持完整相对路径如 "simulation/qinling" / "realtime/qinling"，
-# 或简写场景名如 "qinling"——简写时默认归属 <workspace>/simulation/<scene>）
-SCENE: str = "simulation/qinling"
+# 默认运行态名称（仿真平台默认使用 simulation）
+RUNTIME: str = "simulation"
 
-# 当 SCENE 使用单段简写名（不含路径分隔符）时的默认子域目录
-DEFAULT_SCENE_DOMAIN: str = "simulation"
+# 默认场景名称（如 "qinling"；也兼容旧式多段 "simulation/qinling"）
+SCENE: str = "qinling"
 
-# 场景目录下本仿真模块对应的子目录名（<scene_dir>/<MODULE_SUBDIR>/<role>）
+# 默认服务监听地址与多服务端口映射（教员端 / 演练子实例 / 学员端 / MCP / IEC104）
+HOST: str = "127.0.0.1"
+PORT: int = 18710
+PORTS: dict[str, int] = {
+    "simulator": 18710,
+    "first_service": 18711,
+    "trainee": 18720,
+    "mcp": 18730,
+    "scada104_web": 8878,
+    "scada104_iec104": 2405,
+}
+
+
+# ==================== 2. 公共标准配置核心（跨模块格式完全一致） ====================
+def normalize_subpath(value: str | os.PathLike[str] | None, *, field_name: str = "subpath") -> str:
+    """规范化并校验相对子路径（runtime / scene），禁止绝对路径与向上穿越（..）。"""
+    if value is None:
+        return ""
+    raw = os.fspath(value).strip()
+    if not raw or raw in (".", "./", ".\\"):
+        return ""
+    if PureWindowsPath(raw).is_absolute() or PurePosixPath(raw).is_absolute() or raw.startswith(("/", "\\")):
+        raise ValueError(f"{field_name} 必须是相对子路径，不能使用绝对路径：{raw!r}")
+    parts: list[str] = []
+    for part in raw.replace("\\", "/").split("/"):
+        if not part or part == ".":
+            continue
+        if part == "..":
+            raise ValueError(f"{field_name} 不能包含向上穿越路径 '..'：{raw!r}")
+        parts.append(part)
+    return "/".join(parts)
+
+
+def normalize_host(value: str | None, *, default: str = HOST) -> str:
+    if value is None:
+        return str(default).strip() or "127.0.0.1"
+    text = str(value).strip()
+    return text if text else (str(default).strip() or "127.0.0.1")
+
+
+def normalize_port(value: int | str | None, *, default: int = PORT) -> int:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        port = int(default)
+    elif isinstance(value, bool):
+        raise ValueError(f"port 必须为 1..65535 的整数，不能为布尔值：{value!r}")
+    else:
+        try:
+            port = int(str(value).strip())
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"port 必须为 1..65535 的整数：{value!r}") from exc
+    if not (1 <= port <= 65535):
+        raise ValueError(f"port 超出合法范围（1..65535）：{port}")
+    return port
+
+
+def _normalize_service_key(service: str) -> str:
+    key = str(service).strip().lower()
+    if not key:
+        raise ValueError("service 标识不能为空")
+    return key
+
+
+def _service_env_token(service: str) -> str:
+    return re.sub(r"[^A-Za-z0-9]+", "_", _normalize_service_key(service)).strip("_").upper()
+
+
+def _resolve_workspace_path(
+    value: str | os.PathLike[str],
+    *,
+    base_dir: Path | None = None,
+) -> Path:
+    path = Path(os.fspath(value)).expanduser()
+    if not path.is_absolute():
+        anchor = Path(base_dir).resolve() if base_dir is not None else PROJECT_ROOT
+        path = anchor / path
+    return Path(os.path.abspath(path))
+
+
+@dataclass(frozen=True)
+class BaseRuntimeConfig:
+    """全平台统一运行配置基类（workspace / runtime / scene / host / port + 多服务 ports）。"""
+
+    workspace: Path
+    runtime: str
+    scene: str
+    host: str
+    port: int
+    ports: tuple[tuple[str, int], ...] = ()
+    overridden: bool = False
+    path_overridden: bool = False
+
+    @property
+    def ports_dict(self) -> dict[str, int]:
+        return dict(self.ports)
+
+    def get_port(self, service: str | None = None) -> int:
+        if service is None or not str(service).strip():
+            return self.port
+        key = _normalize_service_key(service)
+        return self.ports_dict.get(key, self.port)
+
+    @property
+    def runtime_dir(self) -> Path:
+        return self.workspace / self.runtime if self.runtime else self.workspace
+
+    @property
+    def scene_dir(self) -> Path:
+        base = self.runtime_dir
+        target = Path(os.path.abspath(base / self.scene)) if self.scene else base
+        try:
+            target.relative_to(self.workspace)
+        except ValueError as exc:
+            raise ValueError(f"scene 路径不能超出 workspace 根目录：{self.scene!r}") from exc
+        return target
+
+    @property
+    def sqldb_dir(self) -> Path:
+        return self.scene_dir / "sqldb"
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "module": MODULE_NAME,
+            "workspace": str(self.workspace),
+            "runtime": self.runtime,
+            "scene": self.scene,
+            "host": self.host,
+            "port": self.port,
+            "ports": self.ports_dict,
+            "scene_dir": str(self.scene_dir),
+            "sqldb_dir": str(self.sqldb_dir),
+        }
+
+
+# ==================== 3. 模块专有配置与路径扩展区（SIMULATOR 专有接口与兼容） ====================
+REPO_ROOT: Path = PROJECT_ROOT
+DEFAULT_SCENE_DOMAIN: str = RUNTIME or "simulation"
 MODULE_SUBDIR: str = "simulator"
 
-# 各端服务默认监听参数（可由 startup.json 或命令行参数覆盖）
 SERVICES: dict[str, dict[str, Any]] = {
     "simulator": {
-        "host": "127.0.0.1",
-        "port": 18710,
-        "first_service_port": 18711,
+        "host": HOST,
+        "port": PORTS["simulator"],
+        "first_service_port": PORTS["first_service"],
     },
     "trainee": {
-        "host": "127.0.0.1",
-        "port": 18720,
+        "host": HOST,
+        "port": PORTS["trainee"],
     },
     "mcp": {
-        "host": "127.0.0.1",
-        "port": 18730,
+        "host": HOST,
+        "port": PORTS["mcp"],
         "path": "/mcp",
     },
     "scada104": {
-        "host": "127.0.0.1",
-        "web_port": 8878,
-        "first_iec104_port": 2405,
+        "host": HOST,
+        "web_port": PORTS["scada104_web"],
+        "first_iec104_port": PORTS["scada104_iec104"],
     },
 }
 
-# 环境变量名称约定（前者为首选，后者为兼容别名）
 WORKSPACE_ENV_VARS: tuple[str, ...] = ("SIMULATOR_WORKSPACE", "POWER_SIMU_WORKSPACE")
+RUNTIME_ENV_VARS: tuple[str, ...] = ("SIMULATOR_RUNTIME", "SIMULATOR_RUNTIME_NAME", "POWER_SIMU_RUNTIME")
 SCENE_ENV_VARS: tuple[str, ...] = ("SIMULATOR_SCENE", "POWER_SIMU_SCENE")
 
 
-# ==================== 2. 路径与配置解析函数 ====================
+@dataclass(frozen=True)
+class RuntimeConfig(BaseRuntimeConfig):
+    """Simulator 模块运行配置：扩展角色数据目录属性。"""
+
+    def role_data_dir(self, role: str = "simulator") -> Path:
+        norm_role = "trainee" if str(role or "").strip().lower() == "trainee" else "simulator"
+        return (self.scene_dir / MODULE_SUBDIR / norm_role).resolve()
 
 
 def _first_env(names: Sequence[str]) -> str:
-    """按顺序读取首个非空环境变量值。"""
     for name in names:
         value = str(os.environ.get(name, "") or "").strip()
         if value:
@@ -75,22 +218,11 @@ def _first_env(names: Sequence[str]) -> str:
 
 
 def has_workspace_env_override() -> bool:
-    """判断当前进程环境变量是否显式指定了 workspace。"""
     return bool(_first_env(WORKSPACE_ENV_VARS))
 
 
 def has_scene_env_override() -> bool:
-    """判断当前进程环境变量是否显式指定了 scene。"""
     return bool(_first_env(SCENE_ENV_VARS))
-
-
-def _resolve_workspace_path(raw: str | Path, *, base_dir: Path | None = None) -> Path:
-    """将 workspace 字符串解析为规范化绝对路径。"""
-    candidate = Path(str(raw).strip()).expanduser()
-    if not candidate.is_absolute():
-        anchor = Path(base_dir).resolve() if base_dir is not None else REPO_ROOT
-        candidate = anchor / candidate
-    return candidate.resolve()
 
 
 def get_workspace_dir(
@@ -98,10 +230,8 @@ def get_workspace_dir(
     *,
     base_dir: Path | None = None,
 ) -> Path:
-    """获取当前生效的 workspace 根目录（入参 > 环境变量 > config.py 默认值）。"""
     ws_arg = str(workspace).strip() if workspace is not None else ""
     if ws_arg:
-        # 显式传入相对路径时相对当前工作目录解析，更符合命令行直觉
         anchor = Path(base_dir).resolve() if base_dir is not None else Path.cwd().resolve()
         return _resolve_workspace_path(ws_arg, base_dir=anchor)
 
@@ -113,37 +243,452 @@ def get_workspace_dir(
     return _resolve_workspace_path(WORKSPACE, base_dir=REPO_ROOT)
 
 
-def get_scene(scene: str | None = None) -> str:
-    """获取当前生效的 scene 名称或相对路径（入参 > 环境变量 > config.py 默认值）。"""
-    sc_arg = str(scene).strip() if scene is not None else ""
-    if sc_arg:
-        return sc_arg.replace("\\", "/").strip("/")
+def get_role_data_dir(
+    role: str = "simulator",
+    *,
+    workspace: str | Path | None = None,
+    runtime: str | None = None,
+    scene: str | None = None,
+    startup_data_dir: str | Path | None = None,
+    app_root: Path | None = None,
+) -> Path:
+    norm_role = "trainee" if str(role or "").strip().lower() == "trainee" else "simulator"
+    explicit_override = (
+        (workspace is not None and str(workspace).strip() != "")
+        or (runtime is not None)
+        or (scene is not None and str(scene).strip() != "")
+        or has_workspace_env_override()
+        or has_scene_env_override()
+    )
+    if not explicit_override and startup_data_dir is not None and str(startup_data_dir).strip():
+        candidate = Path(str(startup_data_dir).strip()).expanduser()
+        if not candidate.is_absolute():
+            anchor = Path(app_root).resolve() if app_root is not None else (REPO_ROOT / norm_role)
+            candidate = anchor / candidate
+        return candidate.resolve()
 
+    scene_dir = get_scene_dir(workspace=workspace, runtime=runtime, scene=scene)
+    return (scene_dir / MODULE_SUBDIR / norm_role).resolve()
+
+
+def get_models_dir(
+    role: str = "simulator",
+    *,
+    workspace: str | Path | None = None,
+    runtime: str | None = None,
+    scene: str | None = None,
+    startup_data_dir: str | Path | None = None,
+    app_root: Path | None = None,
+) -> Path:
+    return (
+        get_role_data_dir(
+            role,
+            workspace=workspace,
+            runtime=runtime,
+            scene=scene,
+            startup_data_dir=startup_data_dir,
+            app_root=app_root,
+        )
+        / "models"
+    ).resolve()
+
+
+def get_runtime_dir(
+    role: str = "simulator",
+    *,
+    workspace: str | Path | None = None,
+    runtime: str | None = None,
+    scene: str | None = None,
+    startup_data_dir: str | Path | None = None,
+    app_root: Path | None = None,
+) -> Path:
+    return (
+        get_role_data_dir(
+            role,
+            workspace=workspace,
+            runtime=runtime,
+            scene=scene,
+            startup_data_dir=startup_data_dir,
+            app_root=app_root,
+        )
+        / "runtime"
+    ).resolve()
+
+
+def get_scada104_db_path(
+    *,
+    workspace: str | Path | None = None,
+    runtime: str | None = None,
+    scene: str | None = None,
+    startup_data_dir: str | Path | None = None,
+    app_root: Path | None = None,
+) -> Path:
+    return (
+        get_role_data_dir(
+            "simulator",
+            workspace=workspace,
+            runtime=runtime,
+            scene=scene,
+            startup_data_dir=startup_data_dir,
+            app_root=app_root,
+        )
+        / "scdfe_s.db"
+    ).resolve()
+
+
+def get_service_url(role: str) -> str:
+    cfg = SERVICES.get(role, {})
+    host = str(cfg.get("host") or HOST).strip()
+    if host == "0.0.0.0":
+        host = "127.0.0.1"
+    default_port = PORTS["trainee"] if role == "trainee" else PORTS["simulator"]
+    port = int(cfg.get("port") or default_port)
+    return f"http://{host}:{port}"
+
+
+def get_runtime_summary(
+    *,
+    role: str = "simulator",
+    workspace: str | Path | None = None,
+    runtime: str | None = None,
+    scene: str | None = None,
+    startup_data_dir: str | Path | None = None,
+    app_root: Path | None = None,
+) -> dict[str, str]:
+    ws_dir = get_workspace_dir(workspace)
+    rt_name = get_runtime(runtime)
+    sc_name = get_scene(scene)
+    sc_dir = get_scene_dir(workspace=workspace, runtime=runtime, scene=scene)
+    data_dir = get_role_data_dir(
+        role,
+        workspace=workspace,
+        runtime=runtime,
+        scene=scene,
+        startup_data_dir=startup_data_dir,
+        app_root=app_root,
+    )
+    return {
+        "workspace": str(ws_dir),
+        "runtime": rt_name,
+        "scene": sc_name,
+        "scene_dir": str(sc_dir),
+        "data_dir": str(data_dir),
+    }
+
+
+def add_workspace_scene_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
+    """向后兼容：为任意入口程序统一注册 ``--workspace`` / ``--runtime`` / ``--scene`` 参数。"""
+    return add_config_arguments(parser, include_server=False)
+
+
+def resolve_workspace_scene(
+    workspace: str | Path | None = None,
+    scene: str | None = None,
+    *,
+    runtime: str | None = None,
+    apply_env: bool = True,
+) -> dict[str, Any]:
+    ws_arg = str(workspace).strip() if workspace is not None else ""
+    rt_arg = str(runtime).strip() if runtime is not None else ""
+    sc_arg = str(scene).strip() if scene is not None else ""
+
+    if apply_env:
+        if ws_arg:
+            resolved_ws = str(_resolve_workspace_path(ws_arg, base_dir=Path.cwd().resolve()))
+            for env_name in WORKSPACE_ENV_VARS:
+                os.environ[env_name] = resolved_ws
+        if runtime is not None:
+            for env_name in RUNTIME_ENV_VARS:
+                os.environ[env_name] = rt_arg
+        if sc_arg:
+            norm_sc = sc_arg.replace("\\", "/").strip("/")
+            for env_name in SCENE_ENV_VARS:
+                os.environ[env_name] = norm_sc
+
+    eff_ws = get_workspace_dir(None if apply_env else (ws_arg or None))
+    eff_rt = get_runtime(None if apply_env else runtime)
+    eff_sc = get_scene(None if apply_env else (sc_arg or None))
+    eff_sc_dir = get_scene_dir(
+        workspace=None if apply_env else (ws_arg or None),
+        runtime=None if apply_env else runtime,
+        scene=None if apply_env else (sc_arg or None),
+    )
+    return {
+        "workspace": eff_ws,
+        "runtime": eff_rt,
+        "scene": eff_sc,
+        "scene_dir": eff_sc_dir,
+    }
+
+
+def apply_workspace_scene_args(args: argparse.Namespace | Mapping[str, Any]) -> dict[str, Any]:
+    if isinstance(args, Mapping):
+        workspace = args.get("workspace")
+        runtime = args.get("runtime")
+        scene = args.get("scene")
+    else:
+        workspace = getattr(args, "workspace", None)
+        runtime = getattr(args, "runtime", None)
+        scene = getattr(args, "scene", None)
+    return resolve_workspace_scene(workspace=workspace, runtime=runtime, scene=scene, apply_env=True)
+
+
+def extract_workspace_scene_argv(
+    argv: Sequence[str],
+    *,
+    apply_env: bool = True,
+    strip_from_argv: bool = False,
+) -> tuple[str | None, str | None, list[str]]:
+    workspace: str | None = None
+    runtime: str | None = None
+    scene: str | None = None
+    remaining: list[str] = []
+    args = list(argv)
+    idx = 0
+    while idx < len(args):
+        token = args[idx]
+        if token in ("--workspace", "--workspace-dir", "--workspace-root"):
+            if idx + 1 >= len(args):
+                raise SystemExit(f"参数 {token} 缺少取值")
+            workspace = args[idx + 1]
+            if not strip_from_argv:
+                remaining.extend((token, workspace))
+            idx += 2
+            continue
+        if token.startswith(("--workspace=", "--workspace-dir=", "--workspace-root=")):
+            workspace = token.split("=", 1)[1]
+            if not strip_from_argv:
+                remaining.append(token)
+            idx += 1
+            continue
+        if token in ("--runtime", "--runtime-name"):
+            if idx + 1 >= len(args):
+                raise SystemExit(f"参数 {token} 缺少取值")
+            runtime = args[idx + 1]
+            if not strip_from_argv:
+                remaining.extend((token, runtime))
+            idx += 2
+            continue
+        if token.startswith(("--runtime=", "--runtime-name=")):
+            runtime = token.split("=", 1)[1]
+            if not strip_from_argv:
+                remaining.append(token)
+            idx += 1
+            continue
+        if token in ("--scene", "--scene-name", "--scenario"):
+            if idx + 1 >= len(args):
+                raise SystemExit(f"参数 {token} 缺少取值")
+            scene = args[idx + 1]
+            if not strip_from_argv:
+                remaining.extend((token, scene))
+            idx += 2
+            continue
+        if token.startswith(("--scene=", "--scene-name=", "--scenario=")):
+            scene = token.split("=", 1)[1]
+            if not strip_from_argv:
+                remaining.append(token)
+            idx += 1
+            continue
+        remaining.append(token)
+        idx += 1
+
+    if apply_env and (workspace is not None or runtime is not None or scene is not None):
+        resolve_workspace_scene(workspace=workspace, runtime=runtime, scene=scene, apply_env=True)
+    return workspace, scene, remaining
+
+
+def export_env_overrides(env: dict[str, str] | None = None) -> dict[str, str]:
+    target = os.environ.copy() if env is None else env
+    ws_env = _first_env(WORKSPACE_ENV_VARS)
+    rt_env = _first_env(RUNTIME_ENV_VARS)
+    sc_env = _first_env(SCENE_ENV_VARS)
+    if ws_env:
+        for name in WORKSPACE_ENV_VARS:
+            target[name] = ws_env
+    if rt_env:
+        for name in RUNTIME_ENV_VARS:
+            target[name] = rt_env
+    if sc_env:
+        for name in SCENE_ENV_VARS:
+            target[name] = sc_env
+    return target
+
+
+# ==================== 4. 公共运行时管理与统一 CLI 参数接口 ====================
+ConfigListener = Callable[[RuntimeConfig], None]
+
+_CONFIG_LOCK = threading.RLock()
+_LISTENERS: list[ConfigListener] = []
+
+
+def _read_env(*names: str) -> str | None:
+    for name in names:
+        if name in os.environ:
+            return os.environ[name]
+    return None
+
+
+def _default_ports_map() -> dict[str, int]:
+    merged: dict[str, int] = {}
+    for key, val in PORTS.items():
+        merged[_normalize_service_key(key)] = normalize_port(val, default=PORT)
+    if not merged:
+        merged["default"] = normalize_port(PORT, default=PORT)
+    return merged
+
+
+def resolve_config(
+    workspace: str | os.PathLike[str] | None = None,
+    runtime: str | os.PathLike[str] | None = None,
+    scene: str | os.PathLike[str] | None = None,
+    host: str | None = None,
+    port: int | str | None = None,
+    *,
+    service: str | None = None,
+    ports: Mapping[str, int | str] | None = None,
+    use_env: bool = True,
+    base_dir: Path | None = None,
+) -> RuntimeConfig:
+    """无副作用地解析生效配置：显式参数 > 环境变量 > 本模块默认常量。"""
+    prefix = ENV_PREFIX.strip().upper()
+    ws_override = workspace is not None and bool(os.fspath(workspace).strip())
+    rt_override = runtime is not None
+    sc_override = scene is not None
+    host_override = host is not None and bool(str(host).strip())
+    port_override = port is not None and (not isinstance(port, str) or bool(port.strip()))
+    ports_override = bool(ports)
+
+    if ws_override:
+        ws_raw: str | os.PathLike[str] = workspace  # type: ignore[assignment]
+    else:
+        env_ws = _read_env(*WORKSPACE_ENV_VARS, f"{prefix}_WORKSPACE_ROOT") if (use_env and prefix) else None
+        ws_raw = env_ws.strip() if (env_ws is not None and env_ws.strip()) else WORKSPACE
+
+    if rt_override:
+        rt_raw = runtime
+    else:
+        env_rt = _read_env(*RUNTIME_ENV_VARS) if (use_env and prefix) else None
+        rt_raw = env_rt if env_rt is not None else RUNTIME
+
+    if sc_override:
+        sc_raw = scene
+    else:
+        env_sc = _read_env(*SCENE_ENV_VARS, f"{prefix}_SCENE_NAME") if (use_env and prefix) else None
+        sc_raw = env_sc if env_sc is not None else SCENE
+
+    if host_override:
+        host_raw: str | None = host
+    else:
+        env_host = _read_env(f"{prefix}_HOST") if (use_env and prefix) else None
+        host_raw = env_host if (env_host is not None and env_host.strip()) else HOST
+
+    resolved_ports = _default_ports_map()
+    if use_env and prefix:
+        for svc_key, default_p in list(resolved_ports.items()):
+            env_svc_port = _read_env(f"{prefix}_{_service_env_token(svc_key)}_PORT")
+            if env_svc_port is not None and env_svc_port.strip():
+                resolved_ports[svc_key] = normalize_port(env_svc_port, default=default_p)
+    if ports:
+        for svc_key, val in ports.items():
+            norm_key = _normalize_service_key(svc_key)
+            resolved_ports[norm_key] = normalize_port(val, default=resolved_ports.get(norm_key, PORT))
+
+    svc_key = _normalize_service_key(service) if (service is not None and str(service).strip()) else None
+    if svc_key is not None:
+        default_svc_port = resolved_ports.get(svc_key, normalize_port(PORT, default=PORT))
+        if port_override:
+            active_port = normalize_port(port, default=default_svc_port)
+        elif use_env and prefix:
+            env_specific = _read_env(f"{prefix}_{_service_env_token(svc_key)}_PORT")
+            active_port = normalize_port(env_specific, default=default_svc_port) if (env_specific is not None and env_specific.strip()) else default_svc_port
+        else:
+            active_port = default_svc_port
+        resolved_ports[svc_key] = active_port
+    else:
+        if port_override:
+            active_port = normalize_port(port, default=PORT)
+        else:
+            env_port = _read_env(f"{prefix}_PORT") if (use_env and prefix) else None
+            active_port = normalize_port(env_port, default=PORT) if (env_port is not None and env_port.strip()) else normalize_port(PORT, default=PORT)
+        if port_override and not ports_override:
+            for k, v in PORTS.items():
+                if v == PORT:
+                    resolved_ports[_normalize_service_key(k)] = active_port
+                    break
+
+    path_overridden = ws_override or rt_override or sc_override
+    return RuntimeConfig(
+        workspace=_resolve_workspace_path(ws_raw, base_dir=base_dir),
+        runtime=normalize_subpath(rt_raw, field_name="runtime"),
+        scene=normalize_subpath(sc_raw, field_name="scene"),
+        host=normalize_host(host_raw, default=HOST),
+        port=active_port,
+        ports=tuple(resolved_ports.items()),
+        overridden=path_overridden or host_override or port_override or ports_override,
+        path_overridden=path_overridden,
+    )
+
+
+_ACTIVE_CONFIG: RuntimeConfig = resolve_config()
+
+
+def get_config() -> RuntimeConfig:
+    with _CONFIG_LOCK:
+        return _ACTIVE_CONFIG
+
+
+def get_workspace(override: str | os.PathLike[str] | None = None) -> Path:
+    if override is not None and os.fspath(override).strip():
+        return _resolve_workspace_path(override)
+    return get_workspace_dir()
+
+
+def get_runtime(override: str | os.PathLike[str] | None = None) -> str:
+    if override is not None:
+        return normalize_subpath(override, field_name="runtime")
+    env_rt = _read_env(*RUNTIME_ENV_VARS)
+    if env_rt is not None:
+        return normalize_subpath(env_rt, field_name="runtime")
+    return get_config().runtime
+
+
+def get_scene(scene: str | os.PathLike[str] | None = None) -> str:
+    if scene is not None and os.fspath(scene).strip():
+        return os.fspath(scene).strip().replace("\\", "/").strip("/")
     env_sc = _first_env(SCENE_ENV_VARS)
     if env_sc:
         return env_sc.replace("\\", "/").strip("/")
+    return get_config().scene
 
-    return str(SCENE).strip().replace("\\", "/").strip("/")
+
+def get_host(override: str | None = None) -> str:
+    if override is not None and str(override).strip():
+        return normalize_host(override, default=HOST)
+    return get_config().host
+
+
+def get_port(service: str | None = None, *, override: int | str | None = None) -> int:
+    base_port = get_config().get_port(service)
+    if override is not None and (not isinstance(override, str) or override.strip()):
+        return normalize_port(override, default=base_port)
+    return base_port
+
+
+def get_ports() -> dict[str, int]:
+    return get_config().ports_dict
 
 
 def get_scene_dir(
     workspace: str | Path | None = None,
+    runtime: str | None = None,
     scene: str | None = None,
 ) -> Path:
-    """解析当前生效的场景目录路径（例如 <workspace>/simulation/qinling）。
-
-    规则：
-    - 若 scene 为绝对路径，直接返回该绝对路径；
-    - 若 scene 含多段路径（如 `simulation/qinling` 或 `realtime/qinling`），直接拼接到 workspace 下；
-    - 若 scene 为单段简写（如 `qinling`）：
-      1. 若 workspace 末尾目录已为 `simulation` 或 `realtime`，直接拼接 `<workspace>/<scene>`；
-      2. 若 `<workspace>/<scene>` 已存在且 `<workspace>/simulation/<scene>` 不存在，返回 `<workspace>/<scene>`；
-      3. 其余情况默认返回 `<workspace>/<DEFAULT_SCENE_DOMAIN>/<scene>`。
-    """
+    """解析当前生效的场景目录路径，兼容三段式与旧式多段 scene（如 ``simulation/qinling``）。"""
     ws_dir = get_workspace_dir(workspace)
     sc_text = get_scene(scene)
     if not sc_text:
-        return ws_dir
+        rt_name = get_runtime(runtime)
+        return (ws_dir / rt_name).resolve() if rt_name else ws_dir
 
     sc_path = Path(sc_text).expanduser()
     if sc_path.is_absolute():
@@ -159,276 +704,104 @@ def get_scene_dir(
     if ws_dir.name.lower() in {"simulation", "realtime"}:
         return (ws_dir / single).resolve()
 
-    direct = (ws_dir / single).resolve()
-    domain_dir = (ws_dir / DEFAULT_SCENE_DOMAIN / single).resolve()
-    if direct.is_dir() and not domain_dir.is_dir():
-        return direct
-    return domain_dir
+    rt_name = get_runtime(runtime)
+    if rt_name:
+        direct = (ws_dir / single).resolve()
+        domain_dir = (ws_dir / rt_name / single).resolve()
+        if direct.is_dir() and not domain_dir.is_dir() and runtime is None:
+            return direct
+        return domain_dir
+    return (ws_dir / single).resolve()
 
 
-def get_role_data_dir(
-    role: str = "simulator",
-    *,
+def get_sqldb_dir(
     workspace: str | Path | None = None,
+    runtime: str | None = None,
     scene: str | None = None,
-    startup_data_dir: str | Path | None = None,
-    app_root: Path | None = None,
 ) -> Path:
-    """获取指定角色（`simulator` 或 `trainee`）的数据根目录。
-
-    优先级：
-    1. 显式入参（workspace/scene）或对应环境变量覆写 -> `<scene_dir>/simulator/<role>`；
-    2. 未覆写但 startup.json 显式配置了 `data_dir` -> 相对于 `app_root` 解析（兼容独立部署覆盖）；
-    3. 默认回退本模块 `config.py` 的 `WORKSPACE` 与 `SCENE` -> `<scene_dir>/simulator/<role>`。
-    """
-    norm_role = "trainee" if str(role or "").strip().lower() == "trainee" else "simulator"
-    explicit_override = (
-        (workspace is not None and str(workspace).strip() != "")
-        or (scene is not None and str(scene).strip() != "")
-        or has_workspace_env_override()
-        or has_scene_env_override()
-    )
-    if not explicit_override and startup_data_dir is not None and str(startup_data_dir).strip():
-        candidate = Path(str(startup_data_dir).strip()).expanduser()
-        if not candidate.is_absolute():
-            anchor = Path(app_root).resolve() if app_root is not None else (REPO_ROOT / norm_role)
-            candidate = anchor / candidate
-        return candidate.resolve()
-
-    scene_dir = get_scene_dir(workspace=workspace, scene=scene)
-    return (scene_dir / MODULE_SUBDIR / norm_role).resolve()
+    return get_scene_dir(workspace=workspace, runtime=runtime, scene=scene) / "sqldb"
 
 
-def get_models_dir(
-    role: str = "simulator",
+def register_config_listener(listener: ConfigListener) -> None:
+    with _CONFIG_LOCK:
+        if listener not in _LISTENERS:
+            _LISTENERS.append(listener)
+
+
+def configure(
+    workspace: str | os.PathLike[str] | None = None,
+    runtime: str | os.PathLike[str] | None = None,
+    scene: str | os.PathLike[str] | None = None,
+    host: str | None = None,
+    port: int | str | None = None,
     *,
-    workspace: str | Path | None = None,
-    scene: str | None = None,
-    startup_data_dir: str | Path | None = None,
-    app_root: Path | None = None,
-) -> Path:
-    """获取指定角色的模型目录（`<data_dir>/models`）。"""
-    return (
-        get_role_data_dir(
-            role,
-            workspace=workspace,
-            scene=scene,
-            startup_data_dir=startup_data_dir,
-            app_root=app_root,
-        )
-        / "models"
-    ).resolve()
-
-
-def get_runtime_dir(
-    role: str = "simulator",
-    *,
-    workspace: str | Path | None = None,
-    scene: str | None = None,
-    startup_data_dir: str | Path | None = None,
-    app_root: Path | None = None,
-) -> Path:
-    """获取指定角色的运行态目录（`<data_dir>/runtime`）。"""
-    return (
-        get_role_data_dir(
-            role,
-            workspace=workspace,
-            scene=scene,
-            startup_data_dir=startup_data_dir,
-            app_root=app_root,
-        )
-        / "runtime"
-    ).resolve()
-
-
-def get_scada104_db_path(
-    *,
-    workspace: str | Path | None = None,
-    scene: str | None = None,
-    startup_data_dir: str | Path | None = None,
-    app_root: Path | None = None,
-) -> Path:
-    """获取教员端 IEC104 专用点库文件路径（`<simulator_data_dir>/scdfe_s.db`）。"""
-    return (
-        get_role_data_dir(
-            "simulator",
-            workspace=workspace,
-            scene=scene,
-            startup_data_dir=startup_data_dir,
-            app_root=app_root,
-        )
-        / "scdfe_s.db"
-    ).resolve()
-
-
-def get_service_url(role: str) -> str:
-    """根据本模块配置构造教员端或学员端默认 HTTP 访问地址。"""
-    cfg = SERVICES.get(role, {})
-    host = str(cfg.get("host") or "127.0.0.1").strip()
-    if host == "0.0.0.0":
-        host = "127.0.0.1"
-    default_port = 18720 if role == "trainee" else 18710
-    port = int(cfg.get("port") or default_port)
-    return f"http://{host}:{port}"
-
-
-def get_runtime_summary(
-    *,
-    role: str = "simulator",
-    workspace: str | Path | None = None,
-    scene: str | None = None,
-    startup_data_dir: str | Path | None = None,
-    app_root: Path | None = None,
-) -> dict[str, str]:
-    """返回序列化友好的 workspace / scene / data_dir 配置摘要。"""
-    ws_dir = get_workspace_dir(workspace)
-    sc_name = get_scene(scene)
-    sc_dir = get_scene_dir(workspace=workspace, scene=scene)
-    data_dir = get_role_data_dir(
-        role,
+    service: str | None = None,
+    ports: Mapping[str, int | str] | None = None,
+    use_env: bool = True,
+) -> RuntimeConfig:
+    global _ACTIVE_CONFIG
+    cfg = resolve_config(
         workspace=workspace,
+        runtime=runtime,
         scene=scene,
-        startup_data_dir=startup_data_dir,
-        app_root=app_root,
+        host=host,
+        port=port,
+        service=service,
+        ports=ports,
+        use_env=use_env,
     )
-    return {
-        "workspace": str(ws_dir),
-        "scene": sc_name,
-        "scene_dir": str(sc_dir),
-        "data_dir": str(data_dir),
-    }
+    with _CONFIG_LOCK:
+        _ACTIVE_CONFIG = cfg
+        listeners = tuple(_LISTENERS)
+    for listener in listeners:
+        listener(cfg)
+    return cfg
 
 
-# ==================== 3. 命令行参数统一注册与覆写工具 ====================
+def reset_config(*, use_env: bool = True) -> RuntimeConfig:
+    return configure(workspace=None, runtime=None, scene=None, host=None, port=None, use_env=use_env)
 
 
-def add_workspace_scene_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
-    """为任意入口程序统一注册 `--workspace` 与 `--scene` 命令行参数。"""
+def add_config_arguments(
+    parser: argparse.ArgumentParser,
+    *,
+    service: str | None = None,
+    include_server: bool = True,
+) -> argparse.ArgumentParser:
     parser.add_argument(
-        "--workspace",
-        "--workspace-dir",
-        dest="workspace",
-        default=None,
-        help="可选：指定工作空间根目录路径（未指定时使用 config.py 中的 WORKSPACE）",
+        "--workspace", "--workspace-root", "--workspace-dir",
+        dest="workspace", default=None,
+        help=f"工作区根目录路径（未指定时默认使用 config.WORKSPACE: {WORKSPACE}）",
     )
     parser.add_argument(
-        "--scene",
-        dest="scene",
-        default=None,
-        help="可选：指定仿真场景标识或路径，如 qinling 或 simulation/qinling（未指定时使用 config.py 中的 SCENE）",
+        "--runtime", "--runtime-name",
+        dest="runtime", default=None,
+        help=f"运行态目录名称，如 simulation / realtime，空串表示跳过（默认 config.RUNTIME: {RUNTIME!r}）",
     )
+    parser.add_argument(
+        "--scene", "--scene-name", "--scenario",
+        dest="scene", default=None,
+        help=f"场景名称或子路径，空串表示跳过（默认 config.SCENE: {SCENE!r}）",
+    )
+    if include_server:
+        default_port = _default_ports_map().get(_normalize_service_key(service), PORT) if service else PORT
+        port_label = f"config.PORTS[{service!r}]: {default_port}" if service else f"config.PORT: {default_port}"
+        parser.add_argument("--host", dest="host", default=None, help=f"服务监听主机地址（默认 config.HOST: {HOST}）")
+        parser.add_argument("--port", dest="port", type=int, default=None, help=f"服务监听端口（默认 {port_label}）")
     return parser
 
 
-def resolve_workspace_scene(
-    workspace: str | Path | None = None,
-    scene: str | None = None,
-    *,
-    apply_env: bool = True,
-) -> dict[str, Any]:
-    """按优先级解析并可选将 workspace / scene 覆写应用至当前进程环境变量。"""
-    ws_arg = str(workspace).strip() if workspace is not None else ""
-    sc_arg = str(scene).strip() if scene is not None else ""
-
-    if apply_env:
-        if ws_arg:
-            resolved_ws = str(_resolve_workspace_path(ws_arg, base_dir=Path.cwd().resolve()))
-            for env_name in WORKSPACE_ENV_VARS:
-                os.environ[env_name] = resolved_ws
-        if sc_arg:
-            norm_sc = sc_arg.replace("\\", "/").strip("/")
-            for env_name in SCENE_ENV_VARS:
-                os.environ[env_name] = norm_sc
-
-    eff_ws = get_workspace_dir(None if apply_env else (ws_arg or None))
-    eff_sc = get_scene(None if apply_env else (sc_arg or None))
-    eff_sc_dir = get_scene_dir(
-        workspace=None if apply_env else (ws_arg or None),
-        scene=None if apply_env else (sc_arg or None),
+def apply_cli_config(args: argparse.Namespace, *, service: str | None = None) -> RuntimeConfig:
+    return configure(
+        workspace=getattr(args, "workspace", None),
+        runtime=getattr(args, "runtime", None),
+        scene=getattr(args, "scene", None),
+        host=getattr(args, "host", None),
+        port=getattr(args, "port", None),
+        service=service,
     )
-    return {
-        "workspace": eff_ws,
-        "scene": eff_sc,
-        "scene_dir": eff_sc_dir,
-    }
 
 
-def apply_workspace_scene_args(args: argparse.Namespace | Mapping[str, Any]) -> dict[str, Any]:
-    """将命令行解析结果中的 `--workspace` 与 `--scene` 应用到当前运行环境。"""
-    if isinstance(args, Mapping):
-        workspace = args.get("workspace")
-        scene = args.get("scene")
-    else:
-        workspace = getattr(args, "workspace", None)
-        scene = getattr(args, "scene", None)
-    return resolve_workspace_scene(workspace=workspace, scene=scene, apply_env=True)
-
-
-def extract_workspace_scene_argv(
-    argv: Sequence[str],
-    *,
-    apply_env: bool = True,
-    strip_from_argv: bool = False,
-) -> tuple[str | None, str | None, list[str]]:
-    """在完整 argparse 解析前预先提取 `--workspace` / `--scene`（用于启动器前置加载）。"""
-    workspace: str | None = None
-    scene: str | None = None
-    remaining: list[str] = []
-    args = list(argv)
-    idx = 0
-    while idx < len(args):
-        token = args[idx]
-        if token in ("--workspace", "--workspace-dir"):
-            if idx + 1 >= len(args):
-                raise SystemExit(f"参数 {token} 缺少取值")
-            workspace = args[idx + 1]
-            if not strip_from_argv:
-                remaining.extend((token, workspace))
-            idx += 2
-            continue
-        if token.startswith("--workspace=") or token.startswith("--workspace-dir="):
-            workspace = token.split("=", 1)[1]
-            if not strip_from_argv:
-                remaining.append(token)
-            idx += 1
-            continue
-        if token == "--scene":
-            if idx + 1 >= len(args):
-                raise SystemExit(f"参数 {token} 缺少取值")
-            scene = args[idx + 1]
-            if not strip_from_argv:
-                remaining.extend((token, scene))
-            idx += 2
-            continue
-        if token.startswith("--scene="):
-            scene = token.split("=", 1)[1]
-            if not strip_from_argv:
-                remaining.append(token)
-            idx += 1
-            continue
-        remaining.append(token)
-        idx += 1
-
-    if apply_env and (workspace is not None or scene is not None):
-        resolve_workspace_scene(workspace=workspace, scene=scene, apply_env=True)
-    return workspace, scene, remaining
-
-
-def export_env_overrides(env: dict[str, str] | None = None) -> dict[str, str]:
-    """将当前生效的 workspace / scene 环境变量透传到子进程环境字典中。"""
-    target = os.environ.copy() if env is None else env
-    ws_env = _first_env(WORKSPACE_ENV_VARS)
-    sc_env = _first_env(SCENE_ENV_VARS)
-    if ws_env:
-        for name in WORKSPACE_ENV_VARS:
-            target[name] = ws_env
-    if sc_env:
-        for name in SCENE_ENV_VARS:
-            target[name] = sc_env
-    return target
-
-
-# ==================== 4. 便捷常量 ====================
-
+# ==================== 5. 便捷常量 ====================
 DEFAULT_SIMULATOR_URL: str = get_service_url("simulator")
 DEFAULT_TRAINEE_URL: str = get_service_url("trainee")
