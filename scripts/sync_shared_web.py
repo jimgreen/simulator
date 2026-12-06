@@ -124,10 +124,16 @@ def sync_shared_assets() -> list[str]:
     return updated
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
+    import config as _app_config
+
     parser = argparse.ArgumentParser(description="共享 Web 静态脚本同步与一致性检查工具")
+    _app_config.add_workspace_scene_args(parser)
     parser.add_argument("--check", action="store_true", help="仅检查一致性，不写入文件")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    _app_config.apply_workspace_scene_args(args)
     if args.check:
         issues = check_shared_assets()
         if issues:

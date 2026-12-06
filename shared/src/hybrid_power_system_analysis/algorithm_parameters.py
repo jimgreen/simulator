@@ -2,6 +2,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+import paths as _paths
 from efile_read import EBook
 from paths import LF_PARAMETER_DIR, PROJECT_ROOT, SE_PARAMETER_DIR, resolve_project_file
 
@@ -9,6 +10,16 @@ from paths import LF_PARAMETER_DIR, PROJECT_ROOT, SE_PARAMETER_DIR, resolve_proj
 ROOT_DIR = PROJECT_ROOT
 DEFAULT_LF_PARAMETER_FILE = LF_PARAMETER_DIR / "lf.para"
 DEFAULT_SE_PARAMETER_FILE = SE_PARAMETER_DIR / "se.para"
+
+
+def get_default_lf_parameter_file() -> Path:
+    """动态获取当前生效的潮流参数文件路径（响应运行时 workspace/scene 刷新）。"""
+    return _paths.LF_PARAMETER_DIR / "lf.para"
+
+
+def get_default_se_parameter_file() -> Path:
+    """动态获取当前生效的状态估计参数文件路径（响应运行时 workspace/scene 刷新）。"""
+    return _paths.SE_PARAMETER_DIR / "se.para"
 
 
 def _to_bool(value: Any) -> bool:
@@ -117,7 +128,7 @@ class StateEstimationParameters:
 
 
 def load_lf_parameters(path: Optional[Path] = None) -> PowerFlowParameters:
-    parameter_file = resolve_project_file(path) if path is not None else DEFAULT_LF_PARAMETER_FILE
+    parameter_file = resolve_project_file(path) if path is not None else get_default_lf_parameter_file()
     values = _load_key_value_block(parameter_file, "PowerFlowParameter")
     return PowerFlowParameters(
         tol=float(_require(values, "tol")),
@@ -128,7 +139,7 @@ def load_lf_parameters(path: Optional[Path] = None) -> PowerFlowParameters:
 
 
 def load_se_parameters(path: Optional[Path] = None) -> StateEstimationParameters:
-    parameter_file = resolve_project_file(path) if path is not None else DEFAULT_SE_PARAMETER_FILE
+    parameter_file = resolve_project_file(path) if path is not None else get_default_se_parameter_file()
     values = _load_key_value_block(parameter_file, "StateEstimationParameter")
     return StateEstimationParameters(
         tol=float(_require(values, "tol")),

@@ -5106,8 +5106,12 @@ def run_loop(
 
 
 def parse_args(argv: Sequence[str]) -> SimulationConfig:
+    from simu import runtime_config as _runtime_config
+    import paths as _paths
+
     defaults = default_config()
     parser = argparse.ArgumentParser(description="Run periodic station hybrid load-flow simulation and write real/scada E files.")
+    _runtime_config.add_workspace_scene_args(parser)
     parser.add_argument("--model", default=str(defaults.model_file), help="Network model E file, default: simu/model.e.")
     parser.add_argument("--meas", default=str(defaults.meas_file), help="Measurement definition E file, default: simu/meas.e.")
     parser.add_argument("--weather", default=str(defaults.weather_file), help="Realtime weather E overlay file.")
@@ -5130,6 +5134,8 @@ def parse_args(argv: Sequence[str]) -> SimulationConfig:
     parser.add_argument("--count", type=int, default=None, help="Run a fixed number of cycles and exit.")
     parser.add_argument("--step-mode", action="store_true", help="Run fixed steps without sleeping; requires --count or --once.")
     args = parser.parse_args(argv)
+    _runtime_config.apply_workspace_scene_args(args)
+    _paths.refresh_paths()
     loop_count = 1 if args.once else args.count
     return SimulationConfig(
         model_file=Path(args.model).resolve(),

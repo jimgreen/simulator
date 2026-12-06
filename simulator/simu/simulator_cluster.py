@@ -22,8 +22,10 @@ from urllib.request import Request
 
 try:
     from .http_common import local_urlopen
+    from . import runtime_config as _runtime_config
 except ImportError:  # pragma: no cover - legacy direct-module compatibility.
     from http_common import local_urlopen
+    _runtime_config = None  # type: ignore[assignment]
 
 
 HealthResult = tuple[bool, Mapping[str, Any], str]
@@ -891,6 +893,9 @@ class SimulatorClusterManager:
                     environment = os.environ.copy()
                     environment.setdefault("PYTHONUTF8", "1")
                     environment["POWER_SIMU_APP_ROOT"] = str(self.sim_dir)
+                    environment["POWER_SIMU_ROLE"] = "simulator"
+                    if _runtime_config is not None:
+                        _runtime_config.export_env_overrides(environment)
                     shared_root = Path(
                         str(os.environ.get("POWER_SIMU_SHARED_ROOT", "") or "").strip()
                         or (self.sim_dir.parent / "shared")

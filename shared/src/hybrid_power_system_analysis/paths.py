@@ -1,8 +1,37 @@
-"""Project path helpers for the repository data layout."""
+"""Project path helpers for the repository data layout.
 
+统一通过 `simu.runtime_config`（代理至仓库根 `config.py`）解析 `workspace`、`scene`
+及角色数据目录，消除业务代码与启动配置中的硬编码路径。
+"""
+
+from __future__ import annotations
+
+import importlib.util
 import json
 import os
 from pathlib import Path
+from types import ModuleType
+
+
+def _load_runtime_config() -> ModuleType:
+    """加载共享运行时配置模块（不跨越当前部署根目录）。"""
+    try:
+        from simu import runtime_config as cfg
+
+        return cfg
+    except ImportError:
+        pass
+    shared_root = Path(__file__).resolve().parents[2]
+    cfg_file = shared_root / "simu" / "runtime_config.py"
+    spec = importlib.util.spec_from_file_location("_polar_simu_runtime_config", cfg_file)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"无法加载运行时配置模块: {cfg_file}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_CONFIG = _load_runtime_config()
 
 
 def _resolve_project_root() -> Path:
@@ -22,14 +51,87 @@ def _resolve_project_root() -> Path:
     return shared_root
 
 
-PROJECT_ROOT = _resolve_project_root()
-STARTUP_FILE = PROJECT_ROOT / "startup.json"
-STARTUP_SETTINGS = json.loads(STARTUP_FILE.read_text(encoding="utf-8")) if STARTUP_FILE.is_file() else {}
-DATA_DIR = (PROJECT_ROOT / STARTUP_SETTINGS.get("data_dir", "data")).resolve()
-MODEL_DATA_DIR = DATA_DIR / "model"
-MEAS_DATA_DIR = DATA_DIR / "meas"
-LF_PARAMETER_DIR = DATA_DIR / "lf"
-SE_PARAMETER_DIR = DATA_DIR / "se"
+def _infer_role(project_root: Path) -> str:
+    env_role = str(os.environ.get("POWER_SIMU_ROLE", "") or "").strip().lower()
+    if env_role in {"simulator", "trainee"}:
+        return env_role
+    if project_root.name.lower() == "trainee":
+        return "trainee"
+    return "simulator"
+
+
+PROJECT_ROOT: Path = _resolve_project_root()
+ROLE: str = _infer_role(PROJECT_ROOT)
+STARTUP_FILE: Path = PROJECT_ROOT / "startup.json"
+STARTUP_SETTINGS: dict = (
+    json.loads(STARTUP_FILE.read_text(encoding="utf-8")) if STARTUP_FILE.is_file() else {}
+)
+
+
+def get_data_dir(
+    *,
+    role: str | None = None,
+    workspace: str | Path | None = None,
+    scene: str | None = None,
+) -> Path:
+    """按当前配置动态解析角色数据根目录（CLI/环境变量 > startup.json 覆盖 > config.py）。"""
+    effective_role = role or ROLE
+    return _CONFIG.get_role_data_dir(
+        effective_role,
+        workspace=workspace,
+        scene=scene,
+        startup_data_dir=STARTUP_SETTINGS.get("data_dir"),
+        app_root=PROJECT_ROOT,
+    )
+
+
+WORKSPACE_DIR: Path = _CONFIG.get_workspace_dir()
+SCENE_NAME: str = _CONFIG.get_scene()
+SCENE_DIR: Path = _CONFIG.get_scene_dir()
+DATA_DIR: Path = get_data_dir()
+MODEL_DATA_DIR: Path = DATA_DIR / "model"
+MEAS_DATA_DIR: Path = DATA_DIR / "meas"
+LF_PARAMETER_DIR: Path = DATA_DIR / "lf"
+SE_PARAMETER_DIR: Path = DATA_DIR / "se"
+
+
+def refresh_paths(
+    *,
+    role: str | None = None,
+    workspace: str | Path | None = None,
+    scene: str | None = None,
+) -> Path:
+    """在运行时应用 `--workspace` / `--scene` 后刷新模块级路径常量并返回最新 `DATA_DIR`。"""
+    global PROJECT_ROOT, ROLE, STARTUP_FILE, STARTUP_SETTINGS
+    global WORKSPACE_DIR, SCENE_NAME, SCENE_DIR
+    global DATA_DIR, MODEL_DATA_DIR, MEAS_DATA_DIR, LF_PARAMETER_DIR, SE_PARAMETER_DIR
+
+    PROJECT_ROOT = _resolve_project_root()
+    ROLE = role or _infer_role(PROJECT_ROOT)
+    STARTUP_FILE = PROJECT_ROOT / "startup.json"
+    STARTUP_SETTINGS = (
+        json.loads(STARTUP_FILE.read_text(encoding="utf-8")) if STARTUP_FILE.is_file() else {}
+    )
+    WORKSPACE_DIR = _CONFIG.get_workspace_dir(workspace)
+    SCENE_NAME = _CONFIG.get_scene(scene)
+    SCENE_DIR = _CONFIG.get_scene_dir(workspace=workspace, scene=scene)
+    DATA_DIR = get_data_dir(role=ROLE, workspace=workspace, scene=scene)
+    MODEL_DATA_DIR = DATA_DIR / "model"
+    MEAS_DATA_DIR = DATA_DIR / "meas"
+    LF_PARAMETER_DIR = DATA_DIR / "lf"
+    SE_PARAMETER_DIR = DATA_DIR / "se"
+    return DATA_DIR
+
+
+def add_workspace_scene_args(parser):
+    """为命令行解析器统一注册 `--workspace` 与 `--scene` 参数。"""
+    return _CONFIG.add_workspace_scene_args(parser)
+
+
+def apply_workspace_scene_args(args, *, role: str | None = None) -> Path:
+    """应用命令行解析结果中的 `--workspace` 与 `--scene` 并刷新当前路径常量。"""
+    _CONFIG.apply_workspace_scene_args(args)
+    return refresh_paths(role=role)
 
 
 def _project_path(path: Path) -> Path:

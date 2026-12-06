@@ -128,17 +128,22 @@ class DecisionAndTopologyTests(unittest.TestCase):
     def test_real_model_control_plan_and_warm_start_determinism(self) -> None:
         from simu.service import PolarMicrogridSimulator
 
+        from simu import runtime_config as _cfg
+
         startup_file = APP_ROOT / "startup.json"
+        cfg = json.loads(startup_file.read_text(encoding="utf-8")) if startup_file.is_file() else {}
+        data_dir = _cfg.get_role_data_dir(
+            "simulator",
+            startup_data_dir=cfg.get("data_dir"),
+            app_root=APP_ROOT,
+        )
         model_dir = None
-        if startup_file.is_file():
-            cfg = json.loads(startup_file.read_text(encoding="utf-8"))
-            data_dir = (APP_ROOT / str(cfg.get("data_dir") or "data")).resolve()
-            models_dir = data_dir / "models"
-            if (models_dir / "秦岭站" / "model.e").is_file():
-                model_dir = models_dir / "秦岭站"
-            elif models_dir.is_dir():
-                found = sorted(models_dir.glob("*/model.e"))
-                if found:
+        models_dir = data_dir / "models"
+        if (models_dir / "秦岭站" / "model.e").is_file():
+            model_dir = models_dir / "秦岭站"
+        elif models_dir.is_dir():
+            found = sorted(models_dir.glob("*/model.e"))
+            if found:
                     model_dir = found[0].parent
         if model_dir is None:
             self.skipTest("未找到本地测试模型目录")
@@ -1313,14 +1318,17 @@ class Batch1ControlStrategyTests(unittest.TestCase):
         import copy
         from simu.service import PolarMicrogridSimulator
 
+        from simu import runtime_config as _cfg
+
         startup_file = APP_ROOT / "startup.json"
-        model_dir = None
-        if startup_file.is_file():
-            cfg = json.loads(startup_file.read_text(encoding="utf-8"))
-            data_dir = (APP_ROOT / str(cfg.get("data_dir") or "data")).resolve()
-            models_dir = data_dir / "models"
-            if (models_dir / "秦岭站" / "model.e").is_file():
-                model_dir = models_dir / "秦岭站"
+        cfg = json.loads(startup_file.read_text(encoding="utf-8")) if startup_file.is_file() else {}
+        data_dir = _cfg.get_role_data_dir(
+            "simulator",
+            startup_data_dir=cfg.get("data_dir"),
+            app_root=APP_ROOT,
+        )
+        models_dir = data_dir / "models"
+        model_dir = (models_dir / "秦岭站") if (models_dir / "秦岭站" / "model.e").is_file() else None
         if model_dir is None:
             self.skipTest("未找到本地秦岭站测试模型")
 
@@ -1401,14 +1409,17 @@ class Batch1ControlStrategyTests(unittest.TestCase):
         from simu.resource_topology import resolve_resource_topology
         from simu.service import PolarMicrogridSimulator
 
+        from simu import runtime_config as _cfg
+
         startup_file = APP_ROOT / "startup.json"
-        model_dir = None
-        if startup_file.is_file():
-            cfg = json.loads(startup_file.read_text(encoding="utf-8"))
-            data_dir = (APP_ROOT / str(cfg.get("data_dir") or "data")).resolve()
-            models_dir = data_dir / "models"
-            if (models_dir / "秦岭站" / "model.e").is_file():
-                model_dir = models_dir / "秦岭站"
+        cfg = json.loads(startup_file.read_text(encoding="utf-8")) if startup_file.is_file() else {}
+        data_dir = _cfg.get_role_data_dir(
+            "simulator",
+            startup_data_dir=cfg.get("data_dir"),
+            app_root=APP_ROOT,
+        )
+        models_dir = data_dir / "models"
+        model_dir = (models_dir / "秦岭站") if (models_dir / "秦岭站" / "model.e").is_file() else None
         if model_dir is None:
             self.skipTest("未找到本地秦岭站测试模型")
 
@@ -1630,14 +1641,17 @@ class Batch2ControlStrategyTests(unittest.TestCase):
         import copy
         from simu.service import PolarMicrogridSimulator
 
+        from simu import runtime_config as _cfg
+
         startup_file = APP_ROOT / "startup.json"
-        model_dir = None
-        if startup_file.is_file():
-            cfg = json.loads(startup_file.read_text(encoding="utf-8"))
-            data_dir = (APP_ROOT / str(cfg.get("data_dir") or "data")).resolve()
-            models_dir = data_dir / "models"
-            if (models_dir / "秦岭站" / "model.e").is_file():
-                model_dir = models_dir / "秦岭站"
+        cfg = json.loads(startup_file.read_text(encoding="utf-8")) if startup_file.is_file() else {}
+        data_dir = _cfg.get_role_data_dir(
+            "simulator",
+            startup_data_dir=cfg.get("data_dir"),
+            app_root=APP_ROOT,
+        )
+        models_dir = data_dir / "models"
+        model_dir = (models_dir / "秦岭站") if (models_dir / "秦岭站" / "model.e").is_file() else None
         if model_dir is None:
             self.skipTest("未找到本地秦岭站测试模型")
 
@@ -1893,8 +1907,14 @@ class AuditRound3StrategyTests(unittest.TestCase):
     def _load_qinling_snapshot() -> dict:
         from simu.service import PolarMicrogridSimulator
 
+        from simu import runtime_config as _cfg
+
         settings_json = json.loads((APP_ROOT / "startup.json").read_text(encoding="utf-8"))
-        data_dir = (APP_ROOT / settings_json.get("data_dir", "data")).resolve()
+        data_dir = _cfg.get_role_data_dir(
+            "simulator",
+            startup_data_dir=settings_json.get("data_dir"),
+            app_root=APP_ROOT,
+        )
         model_dir = data_dir / "models" / "秦岭站"
         if not (model_dir / "model.e").is_file():
             raise unittest.SkipTest("秦岭站模型不存在")
@@ -2494,8 +2514,14 @@ class TraineeStrategyRound4AuditTests(unittest.TestCase):
         from simu.service import PolarMicrogridSimulator
 
         with tempfile.TemporaryDirectory() as tmp_dir:
+            from simu import runtime_config as _cfg
+
             settings_json = json.loads((APP_ROOT / "startup.json").read_text(encoding="utf-8"))
-            data_dir = (APP_ROOT / settings_json.get("data_dir", "data")).resolve()
+            data_dir = _cfg.get_role_data_dir(
+                "simulator",
+                startup_data_dir=settings_json.get("data_dir"),
+                app_root=APP_ROOT,
+            )
             model_dir = (
                 data_dir / "models" / "秦岭站"
                 if (data_dir / "models" / "秦岭站" / "model.e").is_file()

@@ -62,6 +62,7 @@ try:
         make_definition_archive,
         update_model_from_efile,
     )
+    from . import runtime_config as _runtime_config
     from .service import (
         DEFINITION_DEFAULTS_FILE,
         DIAGRAM_FILE_NAME,
@@ -69,6 +70,7 @@ try:
         PolarMicrogridSimulator,
     )
 except ImportError:  # pragma: no cover - direct module execution.
+    from simu import runtime_config as _runtime_config
     from simu.http_routes import (
         DEFINITION_EDIT_PATHS,
         EXTERNAL_REALTIME_INPUTS_PATH,
@@ -143,11 +145,11 @@ def _role_models_base_dir(sim_dir: Path, role: str) -> Path:
 
 
 def _default_models_dir(sim_dir: Path, role: str) -> Path:
-    return (_role_models_base_dir(sim_dir, role) / "source").resolve()
+    return _runtime_config.get_models_dir(role, app_root=sim_dir)
 
 
 def _default_runtime_dir(sim_dir: Path, role: str) -> Path:
-    return (_role_models_base_dir(sim_dir, role) / "runtime").resolve()
+    return _runtime_config.get_runtime_dir(role, app_root=sim_dir)
 
 
 def _advance_clock_if_due(service: PolarMicrogridSimulator, last_step: float) -> float:
@@ -345,11 +347,19 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     parser.add_argument("--scada-root", default=None, help="Optional SCADA protocol library root directory.")
     parser.add_argument("--iec104-db", default=None, help="Optional SQLite database path for embedded IEC104 points.")
     parser.add_argument("--scada-web-url", default="", help="Optional external scdfe_s workbench URL.")
+    _runtime_config.add_workspace_scene_args(parser)
     return parser.parse_args(argv)
 
 
 def main(argv: Optional[list[str]] = None) -> int:
     args = parse_args(argv)
+    _runtime_config.apply_workspace_scene_args(args)
+    try:
+        import paths as _paths
+
+        _paths.refresh_paths(role="trainee" if args.role == "trainee" else "simulator")
+    except Exception:
+        pass
     sim_dir = Path(args.sim_dir).resolve()
     if args.role == "simulator":
         port = args.port if args.port is not None else 8710
@@ -403,6 +413,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             iec104_host=iec104_host,
         )
         print(f"simulator proxy: http://{args.host}:{port}/")
+        print(f"workspace: {_runtime_config.get_workspace_dir()} | scene: {_runtime_config.get_scene()}")
         print(f"iec104 console: http://{args.host}:{port}/simulator104")
         print(f"runtime dir: {runtime_dir}")
         print(f"models dir: {manager.models_root}")
@@ -486,6 +497,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     stop_event = threading.Event()
     workers = [] if args.no_worker else start_clock_workers(service, stop_event)
     print(f"trainee console: http://{args.host}:{port}/")
+    print(f"workspace: {_runtime_config.get_workspace_dir()} | scene: {_runtime_config.get_scene()}")
     print(f"runtime dir: {runtime_dir}")
     print(f"models dir: {service.models_root}")
     print(f"models: {', '.join(item['id'] for item in service.models())}")

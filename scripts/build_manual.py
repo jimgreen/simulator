@@ -2768,7 +2768,19 @@ def render_pdf_from_html(html_path: Path, pdf_path: Path) -> None:
         )
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+    import sys
+
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
+    import config as _app_config
+
+    parser = argparse.ArgumentParser(description="构建极地微电网仿真与智能调控系统离线 HTML/PDF 软件说明书")
+    _app_config.add_workspace_scene_args(parser)
+    args = parser.parse_args(argv)
+    _app_config.apply_workspace_scene_args(args)
+
     DOCS_OUT_DIR.mkdir(parents=True, exist_ok=True)
     html_text = build_manual_html()
     HTML_OUT.write_text(html_text, encoding="utf-8")

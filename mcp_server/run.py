@@ -17,8 +17,21 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+import config as _app_config
 from mcp_server.client import DEFAULT_SIMULATOR_URL, DEFAULT_TRAINEE_URL, PolarBackendClient
-from mcp_server.server import create_mcp_server
+
+
+def _load_create_mcp_server():
+    """按需导入 MCP 服务工厂，确保 --help 与参数解析不强依赖可选第三方 mcp 包。"""
+    try:
+        from mcp_server.server import create_mcp_server
+    except ImportError as exc:
+        req_file = Path(__file__).resolve().parent / "requirements.txt"
+        raise SystemExit(
+            f"缺少 MCP 依赖：{exc}。请先执行："
+            f'"{sys.executable}" -m pip install -r "{req_file}"'
+        ) from exc
+    return create_mcp_server
 
 
 def build_streamable_http_app(
@@ -33,6 +46,7 @@ def build_streamable_http_app(
 ) -> Any:
     """构建同时兼容 `/mcp` 与 `/api/mcp` 及 `GET /health` 的 Streamable HTTP ASGI 应用。"""
     backend = client or PolarBackendClient()
+    create_mcp_server = _load_create_mcp_server()
     mcp = create_mcp_server(
         backend,
         host=host,
@@ -57,6 +71,9 @@ def build_streamable_http_app(
                         "service": "polar-microgrid-mcp",
                         "transport": "streamable-http",
                         "endpoints": [norm_primary] + ([norm_alias] if norm_alias and norm_alias != norm_primary else []),
+                        "workspace": str(_app_config.get_workspace_dir()),
+                        "scene": _app_config.get_scene(),
+                        "scene_dir": str(_app_config.get_scene_dir()),
                         "simulator_url": backend.simulator_url,
                         "trainee_url": backend.trainee_url,
                     },
@@ -92,9 +109,14 @@ def build_streamable_http_app(
 
 
 def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
+    mcp_defaults = _app_config.SERVICES.get("mcp", {})
+    default_host = str(mcp_defaults.get("host") or "127.0.0.1")
+    default_port = int(mcp_defaults.get("port") or 18730)
+    default_path = str(mcp_defaults.get("path") or "/mcp")
     parser = argparse.ArgumentParser(
         description="极地微电网仿真与智能调控系统 MCP 服务端（默认 Streamable HTTP: /mcp 与 /api/mcp）"
     )
+    _app_config.add_workspace_scene_args(parser)
     parser.add_argument(
         "--transport",
         choices=("streamable-http", "stdio", "sse"),
@@ -103,19 +125,19 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--host",
-        default=os.environ.get("POLAR_MCP_HOST", "127.0.0.1"),
-        help="HTTP 监听主机，默认 127.0.0.1",
+        default=os.environ.get("POLAR_MCP_HOST", default_host),
+        help=f"HTTP 监听主机，默认 {default_host}",
     )
     parser.add_argument(
         "--port",
         type=int,
-        default=int(os.environ.get("POLAR_MCP_PORT", "18730")),
-        help="HTTP 监听端口，默认 18730",
+        default=int(os.environ.get("POLAR_MCP_PORT", str(default_port))),
+        help=f"HTTP 监听端口，默认 {default_port}",
     )
     parser.add_argument(
         "--path",
-        default=os.environ.get("POLAR_MCP_PATH", "/mcp"),
-        help="Streamable HTTP 主端点路径，默认 /mcp（同时自动兼容 /api/mcp）",
+        default=os.environ.get("POLAR_MCP_PATH", default_path),
+        help=f"Streamable HTTP 主端点路径，默认 {default_path}（同时自动兼容 /api/mcp）",
     )
     parser.add_argument(
         "--simulator-url",
@@ -144,6 +166,7 @@ def main(argv: Optional[list[str]] = None) -> None:
     if sys.version_info < (3, 11):
         raise SystemExit("Python 3.11 or newer is required.")
     args = parse_args(argv)
+    eff = _app_config.apply_workspace_scene_args(args)
     client = PolarBackendClient(
         simulator_url=args.simulator_url,
         trainee_url=args.trainee_url,
@@ -175,12 +198,14 @@ def main(argv: Optional[list[str]] = None) -> None:
             flush=True,
         )
         print(
-            f"backends -> simulator: {client.simulator_url} | trainee: {client.trainee_url}",
+            f"backends -> simulator: {client.simulator_url} | trainee: {client.trainee_url} "
+            f"| workspace: {eff['workspace']} | scene: {eff['scene']}",
             flush=True,
         )
         uvicorn.run(app, host=args.host, port=args.port, log_level="info")
         return
 
+    create_mcp_server = _load_create_mcp_server()
     mcp = create_mcp_server(client, host=args.host, port=args.port)
     mcp.run(transport=args.transport)
 

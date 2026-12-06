@@ -405,8 +405,14 @@ class ServerAndScadaTests(unittest.TestCase):
             def raw(self):
                 return self._w.getvalue()
 
+        from simu import runtime_config as _cfg
+
         settings = json.loads((APP_ROOT / "startup.json").read_text(encoding="utf-8"))
-        data_dir = (APP_ROOT / settings.get("data_dir", "data")).resolve()
+        data_dir = _cfg.get_role_data_dir(
+            "simulator",
+            startup_data_dir=settings.get("data_dir"),
+            app_root=APP_ROOT,
+        )
         models_dir = data_dir / "models"
         candidates = sorted(p.parent for p in models_dir.glob("*/model.e"))
         if not candidates:

@@ -11,6 +11,8 @@ from __future__ import annotations
 import concurrent.futures
 import json
 import os
+from pathlib import Path
+import sys
 import threading
 import time
 from typing import Any, Callable, Mapping, Optional
@@ -23,8 +25,13 @@ try:
 except ImportError:  # pragma: no cover - 兼容未安装 httpx 的精简环境
     _httpx = None  # type: ignore[assignment]
 
-DEFAULT_SIMULATOR_URL = "http://127.0.0.1:18710"
-DEFAULT_TRAINEE_URL = "http://127.0.0.1:18720"
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+import config as _app_config
+
+DEFAULT_SIMULATOR_URL = _app_config.DEFAULT_SIMULATOR_URL
+DEFAULT_TRAINEE_URL = _app_config.DEFAULT_TRAINEE_URL
 
 # 与教员端演练考核一致的 5 档南极典型气象工况预设
 ANTARCTIC_WEATHER_PRESETS: dict[str, dict[str, Any]] = {

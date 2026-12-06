@@ -388,6 +388,13 @@ class ACACConverter:
         self.i_control_type = i_control_type
         self.j_control_type = j_control_type
 
+from pathlib import Path as _Path
+import sys as _sys
+
+_PKG_ROOT = _Path(__file__).resolve().parents[1]
+if str(_PKG_ROOT) not in _sys.path:
+    _sys.path.insert(0, str(_PKG_ROOT))
+
 from efile_read import efile_factory_from_file, efile_factory_from_rows
 from model.switching_status import normalize_switching_device_fields
 from unit_system import normalize_model_named_units
@@ -1566,9 +1573,17 @@ class ACPowerNetwork:
         return warns, errors
 
 if __name__ == "__main__":
+    import argparse
+    import paths as _paths
+
+    parser = argparse.ArgumentParser(description="Inspect AC network topology from E file.")
+    _paths.add_workspace_scene_args(parser)
+    parser.add_argument("file", nargs="?", default="data/ac_net_10.e", help="AC E file path")
+    args = parser.parse_args()
+    _paths.apply_workspace_scene_args(args)
 
     net = ACPowerNetwork()
-    net.read_from_file("data/ac_net_10.e")
+    net.read_from_file(args.file)
 
     net.topo()
 

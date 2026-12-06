@@ -1,4 +1,8 @@
-param([string]$Python = 'python')
+param(
+    [string]$Python = 'python',
+    [string]$Workspace = '',
+    [string]$Scene = ''
+)
 $ErrorActionPreference = 'Stop'
 $pythonExe = (Get-Command $Python -ErrorAction Stop).Source
 $launcher = Join-Path $PSScriptRoot 'run.py'
@@ -25,7 +29,10 @@ New-Item -ItemType Directory -Path $logDir -Force | Out-Null
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
 $stdout = Join-Path $logDir ('launcher-' + $stamp + '.log')
 $stderr = Join-Path $logDir ('launcher-' + $stamp + '.err.log')
-$process = Start-Process -FilePath $pythonExe -ArgumentList @('-X','utf8','-u',('"' + $launcher + '"')) -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+$argList = @('-X','utf8','-u',('"' + $launcher + '"'))
+if ($Workspace) { $argList += @('--workspace', ('"' + $Workspace + '"')) }
+if ($Scene) { $argList += @('--scene', ('"' + $Scene + '"')) }
+$process = Start-Process -FilePath $pythonExe -ArgumentList $argList -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
 try {
     $deadline = [DateTime]::UtcNow.AddSeconds(40)
     $healthy = $false

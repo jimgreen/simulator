@@ -29,8 +29,14 @@ from src.hybrid_power_system_analysis.efile_read import EBook  # noqa: E402
 
 
 def _resolve_active_model_dir() -> Path:
+    from simu import runtime_config as _cfg
+
     settings = json.loads((APP_ROOT / "startup.json").read_text(encoding="utf-8"))
-    data_dir = (APP_ROOT / settings.get("data_dir", "data")).resolve()
+    data_dir = _cfg.get_role_data_dir(
+        "simulator",
+        startup_data_dir=settings.get("data_dir"),
+        app_root=APP_ROOT,
+    )
     models_dir = data_dir / "models"
     if (models_dir / "秦岭站" / "model.e").is_file():
         return models_dir / "秦岭站"

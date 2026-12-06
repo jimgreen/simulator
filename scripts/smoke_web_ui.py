@@ -11,11 +11,17 @@ from __future__ import annotations
 
 import argparse
 import json
+from pathlib import Path
 import re
 import sys
 import urllib.error
 import urllib.request
 from typing import Any
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+import config as _app_config
 
 ALL_THEMES = (
     "minimalist-light",
@@ -421,12 +427,14 @@ def run_playwright_smoke(simulator_url: str, trainee_url: str) -> tuple[bool, li
     return True, errors
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="极地微电网双端 Web UI 冒烟巡检脚本")
-    parser.add_argument("--simulator-url", default="http://127.0.0.1:18710", help="教员端地址")
-    parser.add_argument("--trainee-url", default="http://127.0.0.1:18720", help="学员端地址")
+    _app_config.add_workspace_scene_args(parser)
+    parser.add_argument("--simulator-url", default=_app_config.DEFAULT_SIMULATOR_URL, help="教员端地址")
+    parser.add_argument("--trainee-url", default=_app_config.DEFAULT_TRAINEE_URL, help="学员端地址")
     parser.add_argument("--skip-browser", action="store_true", help="跳过 Playwright 浏览器渲染巡检")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    _app_config.apply_workspace_scene_args(args)
 
     errors = run_http_smoke(args.simulator_url, args.trainee_url)
     if not args.skip_browser:

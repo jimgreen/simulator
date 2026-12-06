@@ -2470,9 +2470,12 @@ def print_dc_result(calc: DCPowerFlowCalc, rc: int) -> None:
 
 
 def main(argv=None) -> int:
+    import paths as _paths
+
     parser = argparse.ArgumentParser(description="DC power flow")
-    parser.add_argument("file", nargs="?", default=str(model_file("dc", "dc_net_30.e")), help="DC E file path")
-    parser.add_argument("--para", default=str(DEFAULT_LF_PARAMETER_FILE), help="Power-flow algorithm parameter file.")
+    _paths.add_workspace_scene_args(parser)
+    parser.add_argument("file", nargs="?", default=None, help="DC E file path")
+    parser.add_argument("--para", default=None, help="Power-flow algorithm parameter file.")
     parser.add_argument("--tol", type=float, default=None)
     parser.add_argument("--max-iter", type=int, default=None)
     parser.add_argument("--min-voltage", type=float, default=None)
@@ -2480,11 +2483,14 @@ def main(argv=None) -> int:
     parser.add_argument("--result-mode", default="full", choices=("full", "array", "summary", "none"))
     parser.add_argument("--quiet", action="store_true")
     args = parser.parse_args(argv)
+    _paths.apply_workspace_scene_args(args)
+    target_file = args.file or str(_paths.model_file("dc", "dc_net_30.e"))
+    target_para = args.para or str(_paths.LF_PARAMETER_DIR / "lf.para")
 
-    ppc = load_dc_ppc_from_e_file(args.file)
+    ppc = load_dc_ppc_from_e_file(target_file)
     calc = DCPowerFlowCalc(
         ppc,
-        parameter_file=args.para,
+        parameter_file=target_para,
         tol=args.tol,
         max_iter=args.max_iter,
         min_voltage=args.min_voltage,

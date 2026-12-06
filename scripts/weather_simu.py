@@ -14,9 +14,12 @@ from typing import Callable, Dict, Optional, Sequence
 
 
 SIMU_DIR = Path(__file__).resolve().parent
-PACKAGE_DIR = SIMU_DIR / "src" / "hybrid_power_system_analysis"
-sys.path.insert(0, str(PACKAGE_DIR))
+REPO_ROOT = SIMU_DIR.parent
+for _p in (REPO_ROOT, REPO_ROOT / "shared" / "src" / "hybrid_power_system_analysis", SIMU_DIR / "src" / "hybrid_power_system_analysis"):
+    if _p.is_dir() and str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 
+import config as _app_config  # noqa: E402
 from efile_read import EBook  # noqa: E402
 
 
@@ -323,6 +326,7 @@ def run_loop(
 
 def parse_args(argv: Sequence[str]) -> WeatherSimConfig:
     parser = argparse.ArgumentParser(description="Update weather.e from minute-level weather.csv periodically.")
+    _app_config.add_workspace_scene_args(parser)
     parser.add_argument("--weather", default=str(DEFAULT_WEATHER_FILE), help="Weather E file to update.")
     parser.add_argument("--csv", default=str(DEFAULT_WEATHER_CSV), help="Minute-level weather CSV file.")
     parser.add_argument("--period", type=float, default=DEFAULT_PERIOD_SECONDS, help="Loop period in seconds.")
@@ -330,6 +334,7 @@ def parse_args(argv: Sequence[str]) -> WeatherSimConfig:
     parser.add_argument("--once", action="store_true", help="Run one update and exit.")
     parser.add_argument("--count", type=int, default=None, help="Run a fixed number of updates and exit.")
     args = parser.parse_args(argv)
+    _app_config.apply_workspace_scene_args(args)
     loop_count = 1 if args.once else args.count
     return WeatherSimConfig(
         weather_file=Path(args.weather).resolve(),

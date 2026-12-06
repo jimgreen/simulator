@@ -24,9 +24,32 @@ from urllib.parse import urlencode, urlsplit
 LOG = logging.getLogger("simulator.scada104")
 KINDS = ("yc", "yx", "yk", "yt")
 APP_ROOT = Path(__file__).resolve().parent
-WORKSPACE_ROOT = (APP_ROOT / "../../workspace").resolve()
+
+
+def _load_runtime_config():
+    """加载本模块统一配置（代理至仓库根 config.py）。"""
+    for entry in (str(APP_ROOT.parent / "shared"), str(APP_ROOT.parent)):
+        if entry not in sys.path and Path(entry).is_dir():
+            sys.path.insert(0, entry)
+    try:
+        from simu import runtime_config as cfg
+
+        return cfg
+    except ImportError:
+        import config as cfg  # type: ignore[no-redef]
+
+        return cfg
+
+
+_CONFIG = _load_runtime_config()
+WORKSPACE_ROOT = _CONFIG.get_workspace_dir()
 DEFAULT_HTTP_TIMEOUT = 5.0
 DEFAULT_OFFLINE_FAILURE_THRESHOLD = 3
+
+
+def get_workspace_root() -> Path:
+    """动态获取当前生效的 workspace 根目录。"""
+    return _CONFIG.get_workspace_dir()
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -1194,17 +1217,31 @@ class Bridge:
 
 
 def main(argv=None):
-    settings = json.loads((APP_ROOT / "startup.json").read_text(encoding="utf-8"))
-    data_dir = (APP_ROOT / settings.get("data_dir", "data")).resolve()
+    startup_file = APP_ROOT / "startup.json"
+    settings = json.loads(startup_file.read_text(encoding="utf-8")) if startup_file.is_file() else {}
+    sim_defaults = _CONFIG.SERVICES.get("simulator", {})
+    scada_defaults = _CONFIG.SERVICES.get("scada104", {})
+    default_sim_port = int(settings.get("port") or sim_defaults.get("port") or 18710)
     parser = argparse.ArgumentParser(description=__doc__)
+    _CONFIG.add_workspace_scene_args(parser)
     parser.add_argument("--scada-root", type=Path, default=default_scada_root(settings))
-    parser.add_argument("--db", type=Path, default=data_dir / "scdfe_s.db")
+    parser.add_argument("--db", type=Path, default=None)
     parser.add_argument("--workspace-root", type=Path)
-    parser.add_argument("--simulator-url", default=f"http://127.0.0.1:{settings['port']}")
-    parser.add_argument("--web-port", type=int, default=8878)
-    parser.add_argument("--first-iec104-port", type=int, default=2405)
+    parser.add_argument("--simulator-url", default=f"http://127.0.0.1:{default_sim_port}")
+    parser.add_argument("--web-port", type=int, default=int(scada_defaults.get("web_port", 8878)))
+    parser.add_argument("--first-iec104-port", type=int, default=int(scada_defaults.get("first_iec104_port", 2405)))
     parser.add_argument("--interval", type=float, default=0.5)
     args = parser.parse_args(argv)
+    _CONFIG.apply_workspace_scene_args(args)
+    data_dir = _CONFIG.get_role_data_dir(
+        "simulator",
+        workspace=args.workspace,
+        scene=args.scene,
+        startup_data_dir=settings.get("data_dir"),
+        app_root=APP_ROOT,
+    )
+    if args.db is None:
+        args.db = data_dir / "scdfe_s.db"
     if not 0.1 <= args.interval <= 60 or not 1 <= args.first_iec104_port <= 65535:
         parser.error("轮询周期必须为 0.1–60 秒，IEC104 起始端口必须为 1–65535")
     try:
@@ -1390,7 +1427,8 @@ def main(argv=None):
 
     logging.basicConfig(level=logging.INFO)
     database = args.db.resolve()
-    workspace_root = args.workspace_root or (WORKSPACE_ROOT if database.is_relative_to(WORKSPACE_ROOT) else database.parent)
+    current_workspace = get_workspace_root()
+    workspace_root = args.workspace_root or (current_workspace if database.is_relative_to(current_workspace) else database.parent)
     if not database.is_relative_to(workspace_root.resolve()):
         parser.error("仿真点库必须位于工作区根目录内")
     bridge_db_path = database.with_name(database.stem + "_bridge.db")
@@ -1625,7 +1663,7 @@ class EmbeddedScada104Host:
 
     def database_info(self) -> dict:
         try:
-            display = str(self.db_path.relative_to(WORKSPACE_ROOT)).replace("\\", "/")
+            display = str(self.db_path.relative_to(get_workspace_root())).replace("\\", "/")
         except ValueError:
             display = str(self.db_path)
         return {"database": display, "path": str(self.db_path)}
@@ -2455,6 +2493,8 @@ def create_embedded_scada104_host(
     interval: float = 0.5,
     scada_web_url: str = "",
     auto_reinit_on_schema_mismatch: bool = True,
+    workspace: str | Path | None = None,
+    scene: str | None = None,
 ):
     """为 simulator Web 进程创建内嵌 IEC104 托管器；schema 失配时自动备份重建，缺失协议库时优雅降级。"""
     settings = {}
@@ -2468,7 +2508,13 @@ def create_embedded_scada104_host(
     resolved_data_dir = (
         Path(data_dir).resolve()
         if data_dir is not None
-        else (APP_ROOT / settings.get("data_dir", "data")).resolve()
+        else _CONFIG.get_role_data_dir(
+            "simulator",
+            workspace=workspace,
+            scene=scene,
+            startup_data_dir=settings.get("data_dir"),
+            app_root=APP_ROOT,
+        )
     )
     resolved_db = Path(db_path).resolve() if db_path else (resolved_data_dir / "scdfe_s.db")
     resolved_web_url = str(scada_web_url or settings.get("scada_web_url") or "").strip().rstrip("/")

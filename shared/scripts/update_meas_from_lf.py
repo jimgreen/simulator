@@ -36,6 +36,7 @@ from dc_lf import DCPowerFlowCalc
 from dc_model import DCPowerNetwork
 from hybrid_lf import HybridPowerFlowCalc, _read_lf_network_from_file
 from unit_system import ac_current_base_ka, dc_current_base_ka
+import paths as _paths
 from paths import DATA_DIR, MEAS_DATA_DIR, MODEL_DATA_DIR
 
 
@@ -885,11 +886,11 @@ def rewrite_measurements(meas_file: Path, snapshot: Snapshot) -> Tuple[int, int]
 
 def matching_e_file(meas_file: Path) -> Optional[Path]:
     try:
-        rel = meas_file.resolve().relative_to(MEAS_DATA_DIR)
+        rel = meas_file.resolve().relative_to(_paths.MEAS_DATA_DIR)
     except ValueError:
         rel = None
     if rel is not None:
-        candidate = MODEL_DATA_DIR / rel.with_suffix(".e")
+        candidate = _paths.MODEL_DATA_DIR / rel.with_suffix(".e")
         if candidate.exists():
             return candidate
     candidate = meas_file.with_suffix(".e")
@@ -910,11 +911,18 @@ def solver_for(meas_file: Path) -> Callable[[Path], Tuple[Snapshot, str]]:
 def iter_measurement_files(paths: Sequence[str]) -> List[Path]:
     if paths:
         return [Path(path).resolve() for path in paths]
-    return sorted(DATA_DIR.rglob("*.meas"))
+    return sorted(_paths.DATA_DIR.rglob("*.meas"))
 
 
 def main(argv: Sequence[str]) -> int:
-    meas_files = iter_measurement_files(argv)
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Rewrite measurement values from solved load-flow results.")
+    _paths.add_workspace_scene_args(parser)
+    parser.add_argument("paths", nargs="*", help="Optional explicit measurement file paths.")
+    args = parser.parse_args(list(argv))
+    _paths.apply_workspace_scene_args(args)
+    meas_files = iter_measurement_files(args.paths)
     if not meas_files:
         print("No measurement files found")
         return 0

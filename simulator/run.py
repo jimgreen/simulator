@@ -31,40 +31,68 @@ def main(argv=None):
     shared_root = _resolve_shared_root()
     os.environ["POWER_SIMU_APP_ROOT"] = str(ROOT)
     os.environ["POWER_SIMU_SHARED_ROOT"] = str(shared_root)
+    os.environ["POWER_SIMU_ROLE"] = ROLE
     # 保证 shared_root 位于 sys.path 最前以加载 shared/simu/__init__.py（extend_path 合并本端 simu/）
     for entry in (str(ROOT), str(shared_root)):
         if entry in sys.path:
             sys.path.remove(entry)
         sys.path.insert(0, entry)
+
+    # 在切换工作目录与加载 paths/algorithm_parameters 之前，先按调用方 cwd 解析 --workspace 与 --scene
+    from simu import runtime_config as _cfg
+
+    cli_workspace, cli_scene, forward_args = _cfg.extract_workspace_scene_argv(
+        args,
+        apply_env=True,
+        strip_from_argv=False,
+    )
+
     os.chdir(ROOT)
     try:
         # The package sets numeric thread limits before NumPy/BLAS is loaded.
         from simu.server import main as serve, parse_args
         import numpy
         import scipy
-        from algorithm_parameters import DEFAULT_LF_PARAMETER_FILE
-        from paths import DATA_DIR, STARTUP_SETTINGS
+        import algorithm_parameters
+        import paths
     except ImportError as exc:
         req_file = shared_root / "requirements.txt" if (shared_root / "requirements.txt").is_file() else ROOT / "requirements.txt"
         raise SystemExit(
             f"Missing dependency: {exc}. Install with: "
             f'"{sys.executable}" -m pip install -r "{req_file}"'
         ) from exc
-    settings = STARTUP_SETTINGS
-    if not DEFAULT_LF_PARAMETER_FILE.is_file():
-        raise SystemExit(f"Missing power-flow parameters: {DEFAULT_LF_PARAMETER_FILE}")
-    models_dir = (ROOT / settings["models_dir"]).resolve() if "models_dir" in settings else DATA_DIR / "models"
-    runtime_dir = (ROOT / settings["runtime_dir"]).resolve() if "runtime_dir" in settings else DATA_DIR / "runtime"
+
+    data_dir = paths.refresh_paths(role=ROLE)
+    lf_parameter_file = algorithm_parameters.get_default_lf_parameter_file()
+    settings = paths.STARTUP_SETTINGS
+    role_defaults = _cfg.SERVICES.get(ROLE, {})
+    host = str(settings.get("host") or role_defaults.get("host") or "127.0.0.1")
+    port = int(settings.get("port") or role_defaults.get("port") or 18710)
+    first_service_port = int(settings.get("first_service_port") or role_defaults.get("first_service_port") or 18711)
+
+    if not lf_parameter_file.is_file():
+        raise SystemExit(f"Missing power-flow parameters: {lf_parameter_file}")
+
+    has_cli_override = (cli_workspace is not None) or (cli_scene is not None)
+    models_dir = (
+        (ROOT / settings["models_dir"]).resolve()
+        if ("models_dir" in settings and not has_cli_override)
+        else data_dir / "models"
+    )
+    runtime_dir = (
+        (ROOT / settings["runtime_dir"]).resolve()
+        if ("runtime_dir" in settings and not has_cli_override)
+        else data_dir / "runtime"
+    )
     defaults = [
         "--role", ROLE, "--sim-dir", str(ROOT),
-        "--host", settings["host"], "--port", str(settings["port"]),
+        "--host", host, "--port", str(port),
         "--models-dir", str(models_dir),
         "--runtime-dir", str(runtime_dir),
+        "--first-service-port", str(first_service_port),
     ]
-    if ROLE == "simulator":
-        defaults += ["--first-service-port", str(settings["first_service_port"])]
-    if "--check" in args:
-        effective = parse_args(defaults + [arg for arg in args if arg != "--check"])
+    if "--check" in forward_args:
+        effective = parse_args(defaults + [arg for arg in forward_args if arg != "--check"])
         modules = {
             name: str(Path(module.__file__).resolve())
             for name, module in list(sys.modules.items())
@@ -76,10 +104,13 @@ def main(argv=None):
             "role": ROLE, "root": str(ROOT), "python": sys.executable,
             "numpy": numpy.__version__, "scipy": scipy.__version__,
             "host": effective.host, "port": effective.port,
-            "data_dir": str(DATA_DIR),
+            "workspace": str(_cfg.get_workspace_dir()),
+            "scene": _cfg.get_scene(),
+            "scene_dir": str(_cfg.get_scene_dir()),
+            "data_dir": str(data_dir),
             "models_dir": effective.models_dir, "runtime_dir": effective.runtime_dir,
             "first_service_port": effective.first_service_port,
-            "lf_parameters": str(DEFAULT_LF_PARAMETER_FILE),
+            "lf_parameters": str(lf_parameter_file),
             "modules": modules,
         }, ensure_ascii=False))
         return 0
@@ -93,7 +124,7 @@ def main(argv=None):
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
     logger.addHandler(handler)
     try:
-        return serve(defaults + args)
+        return serve(defaults + forward_args)
     except Exception:
         logger.exception("Web service failed")
         raise

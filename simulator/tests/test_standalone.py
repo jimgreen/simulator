@@ -53,7 +53,14 @@ class StandaloneTests(unittest.TestCase):
             shutil.copytree(shared_src, shared_dst, ignore=shutil.ignore_patterns(
                 '__pycache__', '*.pyc', '.ruff_cache'))
             settings = json.loads((ROOT / 'startup.json').read_text(encoding='utf-8'))
-            source = (ROOT / settings.get('data_dir', 'data')).resolve()
+            if str(ROOT.parent) not in sys.path:
+                sys.path.insert(0, str(ROOT.parent))
+            import config as app_config
+            source = app_config.get_role_data_dir(
+                'simulator',
+                startup_data_dir=settings.get('data_dir'),
+                app_root=ROOT,
+            )
             source_models = (ROOT / settings['models_dir']).resolve() if 'models_dir' in settings else source / 'models'
             data = root / 'external data'
             shutil.copytree(source / 'lf', data / 'lf')

@@ -33,15 +33,20 @@ def print_heat_result(calc: HeatPowerFlowCalc, rc: int) -> None:
 
 
 def main(argv=None) -> int:
+    import paths as _paths
+
     parser = argparse.ArgumentParser(description="Steady-state district-heating load flow")
-    parser.add_argument("case", nargs="?", default=str(DEFAULT_CASE))
+    _paths.add_workspace_scene_args(parser)
+    parser.add_argument("case", nargs="?", default=None)
     parser.add_argument("--tol", type=float)
     parser.add_argument("--max-iter", type=int)
     parser.add_argument("--result-mode", default="full", choices=("full", "summary", "array", "none"))
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args(argv)
+    _paths.apply_workspace_scene_args(args)
+    target_case = args.case or str(_paths.model_file("heat", DEFAULT_CASE.name))
     calc = HeatPowerFlowCalc(
-        load_heat_network_from_e_file(args.case),
+        load_heat_network_from_e_file(target_case),
         tol=args.tol,
         max_iter=args.max_iter,
         result_mode=args.result_mode,
