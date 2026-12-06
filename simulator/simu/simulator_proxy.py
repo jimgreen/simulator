@@ -30,6 +30,7 @@ try:
     )
     from .ai_harness import PolarAiHarness
     from .drill_manager import DrillAssessmentManager
+    from . import runtime_config as _runtime_config
     from .simulator_cluster import SimulatorClusterManager
 except ImportError:  # pragma: no cover - legacy direct-module compatibility.
     from ai_harness import PolarAiHarness
@@ -47,6 +48,7 @@ except ImportError:  # pragma: no cover - legacy direct-module compatibility.
         send_json_response,
         should_demote_access_log,
     )
+    from simu import runtime_config as _runtime_config
     from simulator_cluster import SimulatorClusterManager
 
 
@@ -76,7 +78,7 @@ def parse_bool_flag(value: Any, default: bool = False) -> bool:
 
 
 def make_simulator_proxy_server(
-    server_address: tuple[str, int],
+    server_address: tuple[str | None, int | None] | None,
     manager: SimulatorClusterManager,
     *,
     static_root: str | Path,
@@ -85,6 +87,13 @@ def make_simulator_proxy_server(
 ) -> ThreadingHTTPServer:
     root = Path(static_root).resolve()
     static_cache = StaticAssetCache()
+    default_port = _runtime_config.get_port("simulator")
+    raw_host = server_address[0] if server_address else None
+    raw_port = server_address[1] if server_address else None
+    bound_host = str(raw_host).strip() if (raw_host is not None and str(raw_host).strip()) else _runtime_config.get_host()
+    bound_port = int(raw_port) if raw_port is not None else default_port
+    resolved_address = (bound_host, bound_port)
+    loopback_host = "127.0.0.1" if bound_host in {"0.0.0.0", "::", ""} else bound_host
     drills = (
         drill_manager
         if drill_manager is not None
@@ -95,7 +104,7 @@ def make_simulator_proxy_server(
     )
     ai_harness = PolarAiHarness(
         role="simulator",
-        self_base_url=f"http://127.0.0.1:{int(server_address[1]) or 18710}",
+        self_base_url=f"http://{loopback_host}:{bound_port or default_port}",
         runtime_root=manager.runtime_root,
     )
 
@@ -1042,8 +1051,8 @@ def make_simulator_proxy_server(
                 manager.close()
             super().server_close()
 
-    server = ManagedSimulatorProxyServer(server_address, SimulatorProxyHandler)
-    ai_harness.self_base_url = f"http://127.0.0.1:{server.server_port}"
+    server = ManagedSimulatorProxyServer(resolved_address, SimulatorProxyHandler)
+    ai_harness.self_base_url = f"http://{loopback_host}:{server.server_port}"
     server.cluster_manager = manager  # type: ignore[attr-defined]
     server.iec104_host = iec104_host  # type: ignore[attr-defined]
     server.drill_manager = drills  # type: ignore[attr-defined]

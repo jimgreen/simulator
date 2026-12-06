@@ -53,8 +53,21 @@ def _model_key(value: Any) -> str:
 _SERVICE_HOST_PATTERN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
 
 
-def _normalize_service_host(value: Any, default: str = "127.0.0.1") -> str:
-    text = str(value if value is not None else default).strip()
+def _default_service_host() -> str:
+    if _runtime_config is not None:
+        return _runtime_config.get_host()
+    return "127.0.0.1"
+
+
+def _default_first_service_port() -> int:
+    if _runtime_config is not None:
+        return _runtime_config.get_port("first_service")
+    return 18711
+
+
+def _normalize_service_host(value: Any, default: Optional[str] = None) -> str:
+    fallback = default if default is not None else _default_service_host()
+    text = str(value if value is not None else fallback).strip()
     if (
         not text
         or "://" in text
@@ -134,8 +147,8 @@ class SimulatorClusterManager:
         sim_dir: str | Path,
         models_root: str | Path,
         runtime_root: str | Path,
-        service_host: str = "127.0.0.1",
-        first_service_port: int = 8711,
+        service_host: Optional[str] = None,
+        first_service_port: Optional[int] = None,
         compute_interval_seconds: float = 1.0,
         child_no_worker: bool = False,
         noise_std: Optional[float] = None,
@@ -153,8 +166,10 @@ class SimulatorClusterManager:
         self.sim_dir = Path(sim_dir).resolve()
         self.models_root = Path(models_root).resolve()
         self.runtime_root = Path(runtime_root).resolve()
-        self.service_host = _normalize_service_host(service_host or "127.0.0.1")
-        self.first_service_port = max(1, int(first_service_port))
+        resolved_host = service_host if (service_host is not None and str(service_host).strip()) else _default_service_host()
+        resolved_first_port = int(first_service_port) if first_service_port is not None else _default_first_service_port()
+        self.service_host = _normalize_service_host(resolved_host)
+        self.first_service_port = max(1, resolved_first_port)
         self.compute_interval_seconds = max(0.1, float(compute_interval_seconds or 1.0))
         self.child_no_worker = bool(child_no_worker)
         self.noise_std = noise_std

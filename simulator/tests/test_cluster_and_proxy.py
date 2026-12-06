@@ -160,7 +160,8 @@ class ClusterAndProxyTests(unittest.TestCase):
             with mgr.lock:
                 mgr._registry["services"]["m1"]["pid"] = 33333
                 mgr._registry["services"]["m2"]["pid"] = 44444
-            mgr.port_checker = lambda h, p: m1_alive[0] if p == 8711 else False
+                m1_port = mgr._registry["services"]["m1"]["port"]
+            mgr.port_checker = lambda h, p: m1_alive[0] if p == m1_port else False
             mgr.catalog()
 
             catalog_latencies = []

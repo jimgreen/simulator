@@ -430,15 +430,25 @@ def run_playwright_smoke(simulator_url: str, trainee_url: str) -> tuple[bool, li
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="极地微电网双端 Web UI 冒烟巡检脚本")
     _app_config.add_workspace_scene_args(parser)
-    parser.add_argument("--simulator-url", default=_app_config.DEFAULT_SIMULATOR_URL, help="教员端地址")
-    parser.add_argument("--trainee-url", default=_app_config.DEFAULT_TRAINEE_URL, help="学员端地址")
+    parser.add_argument("--simulator-url", default=None, help="教员端地址（未指定时默认读取 config.py）")
+    parser.add_argument("--trainee-url", default=None, help="学员端地址（未指定时默认读取 config.py）")
     parser.add_argument("--skip-browser", action="store_true", help="跳过 Playwright 浏览器渲染巡检")
     args = parser.parse_args(argv)
     _app_config.apply_workspace_scene_args(args)
+    simulator_url = (
+        str(args.simulator_url).strip()
+        if (args.simulator_url is not None and str(args.simulator_url).strip())
+        else _app_config.get_service_url("simulator")
+    )
+    trainee_url = (
+        str(args.trainee_url).strip()
+        if (args.trainee_url is not None and str(args.trainee_url).strip())
+        else _app_config.get_service_url("trainee")
+    )
 
-    errors = run_http_smoke(args.simulator_url, args.trainee_url)
+    errors = run_http_smoke(simulator_url, trainee_url)
     if not args.skip_browser:
-        ran_pw, pw_errors = run_playwright_smoke(args.simulator_url, args.trainee_url)
+        ran_pw, pw_errors = run_playwright_smoke(simulator_url, trainee_url)
         if ran_pw:
             print(f"[INFO] 已完成无头 Chromium {len(ALL_THEMES)} 主题 + {len(ALL_LANGS)} 语言渲染巡检。")
             errors.extend(pw_errors)

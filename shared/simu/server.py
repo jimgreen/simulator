@@ -287,8 +287,17 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         choices=("simulator", "simulator-service", "trainee"),
         default="simulator",
     )
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=None)
+    parser.add_argument(
+        "--host",
+        default=None,
+        help="HTTP 监听主机地址（未指定时默认读取 config.HOST）",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=None,
+        help="HTTP 监听端口（未指定时默认按角色读取 config.PORTS；支持 0 绑定系统随机空闲端口）",
+    )
     parser.add_argument("--sim-dir", default=str(simu_loop.SIMU_DIR))
     parser.add_argument(
         "--models-dir",
@@ -302,14 +311,14 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     parser.add_argument("--static-root", default=None)
     parser.add_argument(
         "--service-host",
-        default="127.0.0.1",
-        help="Host assigned to per-model simulator services managed by the simulator proxy.",
+        default=None,
+        help="Host assigned to per-model simulator services managed by the simulator proxy (defaults to config.HOST).",
     )
     parser.add_argument(
         "--first-service-port",
         type=int,
-        default=8711,
-        help="First stable port assigned to a per-model simulator service.",
+        default=None,
+        help="First stable port assigned to a per-model simulator service (defaults to config.PORTS['first_service']).",
     )
     parser.add_argument(
         "--service-startup-timeout-seconds",
@@ -341,8 +350,8 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     parser.add_argument(
         "--first-iec104-port",
         type=int,
-        default=2405,
-        help="First TCP port assigned to embedded IEC104 slave channels.",
+        default=None,
+        help="First TCP port assigned to embedded IEC104 slave channels (defaults to config.PORTS['scada104_iec104']).",
     )
     parser.add_argument("--scada-root", default=None, help="Optional SCADA protocol library root directory.")
     parser.add_argument("--iec104-db", default=None, help="Optional SQLite database path for embedded IEC104 points.")
@@ -361,8 +370,24 @@ def main(argv: Optional[list[str]] = None) -> int:
     except Exception:
         pass
     sim_dir = Path(args.sim_dir).resolve()
+    host = str(args.host).strip() if (args.host is not None and str(args.host).strip()) else _runtime_config.get_host()
+    service_host = (
+        str(args.service_host).strip()
+        if (args.service_host is not None and str(args.service_host).strip())
+        else _runtime_config.get_host()
+    )
+    first_service_port = (
+        int(args.first_service_port)
+        if args.first_service_port is not None
+        else _runtime_config.get_port("first_service")
+    )
+    first_iec104_port = (
+        int(args.first_iec104_port)
+        if args.first_iec104_port is not None
+        else _runtime_config.get_port("scada104_iec104")
+    )
     if args.role == "simulator":
-        port = args.port if args.port is not None else 8710
+        port = int(args.port) if args.port is not None else _runtime_config.get_port("simulator")
         runtime_dir = (
             Path(args.runtime_dir).resolve()
             if args.runtime_dir
@@ -378,8 +403,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             sim_dir=sim_dir,
             models_root=models_dir,
             runtime_root=runtime_dir,
-            service_host=args.service_host,
-            first_service_port=args.first_service_port,
+            service_host=service_host,
+            first_service_port=first_service_port,
             compute_interval_seconds=args.compute_interval_seconds,
             child_no_worker=args.no_worker,
             noise_std=args.noise_std,
@@ -392,13 +417,14 @@ def main(argv: Optional[list[str]] = None) -> int:
             try:
                 import scada104 as _scada104_mod
 
+                sim_loopback_host = "127.0.0.1" if host in {"0.0.0.0", "::", ""} else host
                 iec104_host = _scada104_mod.create_embedded_scada104_host(
-                    simulator_url=f"http://{args.host}:{port}",
+                    simulator_url=f"http://{sim_loopback_host}:{port or _runtime_config.get_port('simulator')}",
                     catalog_provider=manager.models,
                     data_dir=runtime_dir.parent,
                     db_path=Path(args.iec104_db) if args.iec104_db else None,
                     scada_root=Path(args.scada_root) if args.scada_root else None,
-                    first_iec104_port=args.first_iec104_port,
+                    first_iec104_port=first_iec104_port,
                     scada_web_url=args.scada_web_url,
                 )
             except ImportError:
@@ -407,14 +433,15 @@ def main(argv: Optional[list[str]] = None) -> int:
                 logging.getLogger("simu.web").warning("Embedded IEC104 startup skipped: %s", exc)
                 iec104_host = None
         server = make_simulator_proxy_server(
-            (args.host, port),
+            (host, port),
             manager,
             static_root=static_root,
             iec104_host=iec104_host,
         )
-        print(f"simulator proxy: http://{args.host}:{port}/")
+        actual_port = server.server_port
+        print(f"simulator proxy: http://{host}:{actual_port}/")
         print(f"workspace: {_runtime_config.get_workspace_dir()} | scene: {_runtime_config.get_scene()}")
-        print(f"iec104 console: http://{args.host}:{port}/simulator104")
+        print(f"iec104 console: http://{host}:{actual_port}/simulator104")
         print(f"runtime dir: {runtime_dir}")
         print(f"models dir: {manager.models_root}")
         print(f"models: {', '.join(item['id'] for item in manager.models())}")
@@ -433,7 +460,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             raise SystemExit("--model-id is required for simulator-service mode")
         if not str(args.model_dir or "").strip():
             raise SystemExit("--model-dir is required for simulator-service mode")
-        port = args.port if args.port is not None else 8711
+        port = int(args.port) if args.port is not None else _runtime_config.get_port("first_service")
         runtime_dir = (
             Path(args.runtime_dir).resolve()
             if args.runtime_dir
@@ -451,7 +478,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             enforce_runtime_setpoint_bounds=False,
         )
         server = make_http_server(
-            (args.host, port),
+            (host, port),
             service,
             role="simulator",
             static_root=args.static_root,
@@ -459,7 +486,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         )
         stop_event = threading.Event()
         workers = [] if args.no_worker else start_clock_workers(service, stop_event)
-        print(f"simulator service [{service.model_id}]: http://{args.host}:{port}/?ui=direct")
+        print(f"simulator service [{service.model_id}]: http://{host}:{server.server_port}/?ui=direct")
         print(f"runtime dir: {runtime_dir}")
         print(f"model dir: {service.sim_dir}")
         try:
@@ -474,7 +501,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             server.server_close()
         return 0
 
-    port = args.port if args.port is not None else 8720
+    port = int(args.port) if args.port is not None else _runtime_config.get_port("trainee")
     runtime_dir = Path(args.runtime_dir).resolve() if args.runtime_dir else _default_runtime_dir(sim_dir, "trainee")
     models_dir = Path(args.models_dir).resolve() if args.models_dir else _default_models_dir(sim_dir, "trainee")
     service = MultiModelSimulator.discover(
@@ -488,7 +515,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         runtime_role="trainee",
     )
     server = make_http_server(
-        (args.host, port),
+        (host, port),
         service,
         role="trainee",
         static_root=args.static_root,
@@ -496,7 +523,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     )
     stop_event = threading.Event()
     workers = [] if args.no_worker else start_clock_workers(service, stop_event)
-    print(f"trainee console: http://{args.host}:{port}/")
+    print(f"trainee console: http://{host}:{server.server_port}/")
     print(f"workspace: {_runtime_config.get_workspace_dir()} | scene: {_runtime_config.get_scene()}")
     print(f"runtime dir: {runtime_dir}")
     print(f"models dir: {service.models_root}")

@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import sys
 from pathlib import Path
 from types import ModuleType
 
@@ -23,11 +24,20 @@ def _load_runtime_config() -> ModuleType:
         pass
     shared_root = Path(__file__).resolve().parents[2]
     cfg_file = shared_root / "simu" / "runtime_config.py"
-    spec = importlib.util.spec_from_file_location("_polar_simu_runtime_config", cfg_file)
+    module_name = "_polar_simu_runtime_config"
+    cached = sys.modules.get(module_name)
+    if cached is not None:
+        return cached
+    spec = importlib.util.spec_from_file_location(module_name, cfg_file)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"无法加载运行时配置模块: {cfg_file}")
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    sys.modules[module_name] = module
+    try:
+        spec.loader.exec_module(module)
+    except Exception:
+        sys.modules.pop(module_name, None)
+        raise
     return module
 
 

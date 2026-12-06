@@ -113,11 +113,11 @@ class PolarBackendClient:
     ) -> None:
         self.simulator_url = _normalize_base_url(
             simulator_url or os.environ.get("POLAR_SIMULATOR_URL", ""),
-            DEFAULT_SIMULATOR_URL,
+            _app_config.get_service_url("simulator"),
         )
         self.trainee_url = _normalize_base_url(
             trainee_url or os.environ.get("POLAR_TRAINEE_URL", ""),
-            DEFAULT_TRAINEE_URL,
+            _app_config.get_service_url("trainee"),
         )
         self.timeout = max(1.0, float(timeout))
         self._http_fn = http_fn

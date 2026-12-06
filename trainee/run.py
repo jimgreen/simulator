@@ -65,9 +65,10 @@ def main(argv=None):
     data_dir = paths.refresh_paths(role=ROLE)
     lf_parameter_file = algorithm_parameters.get_default_lf_parameter_file()
     settings = paths.STARTUP_SETTINGS
-    role_defaults = _cfg.SERVICES.get(ROLE, {})
-    host = str(settings.get("host") or role_defaults.get("host") or "127.0.0.1")
-    port = int(settings.get("port") or role_defaults.get("port") or 18720)
+    raw_host = settings.get("host")
+    host = str(raw_host).strip() if (raw_host is not None and str(raw_host).strip()) else _cfg.get_host()
+    raw_port = settings.get("port")
+    port = int(raw_port) if (raw_port is not None and str(raw_port).strip() != "") else _cfg.get_port(ROLE)
 
     if not lf_parameter_file.is_file():
         raise SystemExit(f"Missing power-flow parameters: {lf_parameter_file}")
@@ -107,7 +108,11 @@ def main(argv=None):
             "scene_dir": str(_cfg.get_scene_dir()),
             "data_dir": str(data_dir),
             "models_dir": effective.models_dir, "runtime_dir": effective.runtime_dir,
-            "first_service_port": effective.first_service_port,
+            "first_service_port": (
+                effective.first_service_port
+                if effective.first_service_port is not None
+                else _cfg.get_port("first_service")
+            ),
             "lf_parameters": str(lf_parameter_file),
             "modules": modules,
         }, ensure_ascii=False))

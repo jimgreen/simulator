@@ -23,6 +23,58 @@
     return "";
   };
 
+  /**
+   * 兼容非 HTTPS（局域网 HTTP）与原生 <dialog open> Top Layer 的安全剪贴板复制。
+   */
+  async function safeCopyText(rawText) {
+    const val = String(rawText ?? "");
+    if (!val) return false;
+    if (typeof window.__polarSafeCopyText === "function") {
+      return Boolean(await window.__polarSafeCopyText(val));
+    }
+    if (
+      typeof navigator !== "undefined"
+      && navigator.clipboard
+      && typeof navigator.clipboard.writeText === "function"
+      && window.isSecureContext !== false
+    ) {
+      try {
+        await navigator.clipboard.writeText(val);
+        return true;
+      } catch (_err) {
+        // 非安全上下文或权限受限时回退至 execCommand
+      }
+    }
+    const ta = document.createElement("textarea");
+    ta.value = val;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "-9999px";
+    ta.style.left = "-9999px";
+    ta.style.opacity = "0";
+    const openDialogs = document.querySelectorAll("dialog[open]");
+    const mountHost = openDialogs.length
+      ? openDialogs[openDialogs.length - 1]
+      : (document.body || document.documentElement);
+    const prevActive = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    mountHost.appendChild(ta);
+    try {
+      ta.focus({ preventScroll: true });
+      ta.select();
+      ta.setSelectionRange(0, val.length);
+      return Boolean(document.execCommand && document.execCommand("copy"));
+    } catch (_err) {
+      return false;
+    } finally {
+      ta.remove();
+      if (prevActive && prevActive.isConnected) {
+        try {
+          prevActive.focus({ preventScroll: true });
+        } catch (_e) {}
+      }
+    }
+  }
+
   let isActive = false;
   let boundSection = null;
   let activeViewTab = "service";
@@ -483,7 +535,9 @@
       const noTd = textNode("td", String(item.pnt_no), "numeric-cell scada104-copyable");
       noTd.title = tr("点击复制点号");
       noTd.addEventListener("click", () => {
-        navigator.clipboard?.writeText(String(item.pnt_no)).then(() => toast(tr("已复制到剪贴板"), "ok", 1400)).catch(() => {});
+        safeCopyText(String(item.pnt_no)).then((ok) => {
+          if (ok) toast(tr("已复制到剪贴板"), "ok", 1400);
+        }).catch(() => {});
       });
       trEl.append(noTd);
 
@@ -493,7 +547,9 @@
       srcTd.title = tr("点击复制仿真源名");
       srcTd.addEventListener("click", () => {
         if (item.source_name) {
-          navigator.clipboard?.writeText(String(item.source_name)).then(() => toast(tr("已复制到剪贴板"), "ok", 1400)).catch(() => {});
+          safeCopyText(String(item.source_name)).then((ok) => {
+            if (ok) toast(tr("已复制到剪贴板"), "ok", 1400);
+          }).catch(() => {});
         }
       });
       trEl.append(srcTd);
@@ -504,7 +560,9 @@
       const ioaTd = textNode("td", ioaText, "mono-cell scada104-copyable");
       ioaTd.addEventListener("click", () => {
         if (item.io_address !== undefined && item.io_address !== null) {
-          navigator.clipboard?.writeText(String(item.io_address)).then(() => toast(tr("已复制到剪贴板"), "ok", 1400)).catch(() => {});
+          safeCopyText(String(item.io_address)).then((ok) => {
+            if (ok) toast(tr("已复制到剪贴板"), "ok", 1400);
+          }).catch(() => {});
         }
       });
       trEl.append(ioaTd);

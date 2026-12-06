@@ -84,10 +84,11 @@ def loopback_url(url):
     return url.rstrip("/")
 
 
-def port_available(port):
+def port_available(port, host=None):
+    bind_host = str(host).strip() if (host is not None and str(host).strip()) else _CONFIG.get_host()
     with socket.socket() as listener:
         try:
-            listener.bind(("127.0.0.1", port))
+            listener.bind((bind_host, port))
         except OSError:
             return False
     return True
@@ -407,8 +408,9 @@ class Bridge:
                 )
                 if port is None:
                     raise RuntimeError("没有可分配的本机 IEC104 监听端口")
+                default_host = _CONFIG.get_host()
                 db.execute("INSERT INTO fes_channel_iec104_define (id,name,channel_id,rtu_addr,remote_host,remote_port) "
-                           "VALUES (?,?,?,?,'127.0.0.1',?)", (rtu, model, rtu, rtu, port))
+                           "VALUES (?,?,?,?,?,?)", (rtu, model, rtu, rtu, default_host, port))
                 db.execute("INSERT INTO fes_rtu_define (rtu_id,channel_id,channel_type,name,process_enable) VALUES (?,?,'iec104',?,1)",
                            (rtu, rtu, model))
             bdb.execute("INSERT INTO simulator104_models VALUES (?,?)", (model, rtu))
@@ -1219,33 +1221,73 @@ class Bridge:
 def main(argv=None):
     startup_file = APP_ROOT / "startup.json"
     settings = json.loads(startup_file.read_text(encoding="utf-8")) if startup_file.is_file() else {}
-    sim_defaults = _CONFIG.SERVICES.get("simulator", {})
-    scada_defaults = _CONFIG.SERVICES.get("scada104", {})
-    default_sim_port = int(settings.get("port") or sim_defaults.get("port") or 18710)
     parser = argparse.ArgumentParser(description=__doc__)
     _CONFIG.add_workspace_scene_args(parser)
     parser.add_argument("--scada-root", type=Path, default=default_scada_root(settings))
     parser.add_argument("--db", type=Path, default=None)
-    parser.add_argument("--workspace-root", type=Path)
-    parser.add_argument("--simulator-url", default=f"http://127.0.0.1:{default_sim_port}")
-    parser.add_argument("--web-port", type=int, default=int(scada_defaults.get("web_port", 8878)))
-    parser.add_argument("--first-iec104-port", type=int, default=int(scada_defaults.get("first_iec104_port", 2405)))
+    parser.add_argument(
+        "--host",
+        default=None,
+        help="Web 服务监听主机地址（未指定时默认读取 startup.json / config.HOST）",
+    )
+    parser.add_argument(
+        "--simulator-url",
+        default=None,
+        help="模拟台控制面地址（未指定时默认按 startup.json / config.py 生成）",
+    )
+    parser.add_argument(
+        "--web-port",
+        "--port",
+        dest="web_port",
+        type=int,
+        default=None,
+        help="scdfe_s Web 监听端口（未指定时默认读取 config.PORTS['scada104_web']；支持 0 绑定随机空闲端口）",
+    )
+    parser.add_argument(
+        "--first-iec104-port",
+        type=int,
+        default=None,
+        help="IEC104 起始监听端口（未指定时默认读取 config.PORTS['scada104_iec104']）",
+    )
     parser.add_argument("--interval", type=float, default=0.5)
     args = parser.parse_args(argv)
     _CONFIG.apply_workspace_scene_args(args)
+    raw_host = args.host if (args.host is not None and str(args.host).strip()) else settings.get("host")
+    web_host = str(raw_host).strip() if (raw_host is not None and str(raw_host).strip()) else _CONFIG.get_host()
+    if args.web_port is not None:
+        web_port = int(args.web_port)
+    else:
+        web_port = _CONFIG.get_port("scada104_web")
+    if args.first_iec104_port is not None:
+        first_iec104_port = int(args.first_iec104_port)
+    else:
+        first_iec104_port = _CONFIG.get_port("scada104_iec104")
+    if args.simulator_url is not None and str(args.simulator_url).strip():
+        raw_sim_url = str(args.simulator_url).strip()
+    else:
+        raw_sim_port = settings.get("port")
+        if raw_sim_port is not None and str(raw_sim_port).strip() != "":
+            sim_host_raw = str(settings.get("host") or _CONFIG.get_host()).strip()
+            sim_host = "127.0.0.1" if sim_host_raw in {"0.0.0.0", "::", ""} else sim_host_raw
+            raw_sim_url = f"http://{sim_host}:{int(raw_sim_port)}"
+        else:
+            raw_sim_url = _CONFIG.get_service_url("simulator")
     data_dir = _CONFIG.get_role_data_dir(
         "simulator",
         workspace=args.workspace,
+        runtime=getattr(args, "runtime", None),
         scene=args.scene,
         startup_data_dir=settings.get("data_dir"),
         app_root=APP_ROOT,
     )
     if args.db is None:
         args.db = data_dir / "scdfe_s.db"
-    if not 0.1 <= args.interval <= 60 or not 1 <= args.first_iec104_port <= 65535:
+    if not 0.1 <= args.interval <= 60 or not 1 <= first_iec104_port <= 65535:
         parser.error("轮询周期必须为 0.1–60 秒，IEC104 起始端口必须为 1–65535")
+    if not 0 <= web_port <= 65535:
+        parser.error("Web 监听端口必须为 0–65535")
     try:
-        simulator_url = loopback_url(args.simulator_url)
+        simulator_url = loopback_url(raw_sim_url)
     except ValueError as exc:
         parser.error(str(exc))
     scada_root = args.scada_root.resolve()
@@ -1428,24 +1470,24 @@ def main(argv=None):
     logging.basicConfig(level=logging.INFO)
     database = args.db.resolve()
     current_workspace = get_workspace_root()
-    workspace_root = args.workspace_root or (current_workspace if database.is_relative_to(current_workspace) else database.parent)
+    workspace_root = current_workspace if database.is_relative_to(current_workspace) else database.parent
     if not database.is_relative_to(workspace_root.resolve()):
         parser.error("仿真点库必须位于工作区根目录内")
     bridge_db_path = database.with_name(database.stem + "_bridge.db")
     _migrate_legacy_sqlite3_to_db(database, bridge_db_path)
     migrate_bridge_tables_out(database, bridge_db_path)
-    with ModelScadaServer(("127.0.0.1", args.web_port), db_path=database,
+    with ModelScadaServer((web_host, web_port), db_path=database,
                           workspace_root=workspace_root) as server:
         bridge = Bridge(
             server,
             simulator_url,
-            args.first_iec104_port,
+            first_iec104_port,
             args.interval,
             bridge_db_path=bridge_db_path,
         )
         worker = threading.Thread(target=bridge.poll, name="simulator104", daemon=True)
         worker.start()
-        LOG.info("scdfe_s Web http://127.0.0.1:%s, SQLite %s", args.web_port, database)
+        LOG.info("scdfe_s Web http://%s:%s, SQLite %s", web_host, server.server_port, database)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
@@ -1509,7 +1551,7 @@ class _UnavailableScada104Host:
                 "database": "",
                 "bridge_database": "",
                 "started_at": 0,
-                "first_iec104_port": 2405,
+                "first_iec104_port": _CONFIG.get_port("scada104_iec104"),
                 "interval": 0.5,
                 "running_channels": 0,
                 "total_channels": 0,
@@ -1562,7 +1604,7 @@ class EmbeddedScada104Host:
         db_path: Path,
         scada_root: Path,
         simulator_url: str,
-        first_iec104_port: int = 2405,
+        first_iec104_port: int | None = None,
         interval: float = 0.5,
         catalog_provider=None,
         scada_web_url: str = "",
@@ -1590,7 +1632,11 @@ class EmbeddedScada104Host:
         self._startup_catalog = {}
         self._closed = False
         self._started_at_ms = time.time_ns() // 1_000_000
-        self._first_iec104_port = int(first_iec104_port)
+        self._first_iec104_port = (
+            int(first_iec104_port)
+            if first_iec104_port is not None
+            else _CONFIG.get_port("scada104_iec104")
+        )
         self._interval = float(interval)
         self._scada_root = scada_root_resolved
 
@@ -1924,12 +1970,13 @@ class EmbeddedScada104Host:
             if is_running:
                 running_count += 1
             cfg = dict(st.get("config") or {})
+            default_bind_host = _CONFIG.get_host()
             if not cfg.get("bind_ip"):
-                cfg["bind_ip"] = str(ch_def.get("remote_host") or "127.0.0.1")
+                cfg["bind_ip"] = str(ch_def.get("remote_host") or default_bind_host)
             if not cfg.get("port") and ch_def.get("remote_port"):
                 cfg["port"] = int(ch_def["remote_port"])
             endpoint = st.get("endpoint") or {
-                "host": str(cfg.get("bind_ip") or "127.0.0.1"),
+                "host": str(cfg.get("bind_ip") or default_bind_host),
                 "port": int(cfg.get("port") or 0),
             }
             bridge_entry = bridge_models.get(rid, {})
@@ -1945,7 +1992,7 @@ class EmbeddedScada104Host:
                     "process_enable": bool(int(rtu_row.get("process_enable") or 0)),
                     "packet_recording": bool(int(rtu_row.get("packet_recording") or 0)),
                     "pid": os.getpid() if is_running else 0,
-                    "bind_ip": str(endpoint.get("host") or cfg.get("bind_ip") or "127.0.0.1"),
+                    "bind_ip": str(endpoint.get("host") or cfg.get("bind_ip") or default_bind_host),
                     "port": int(endpoint.get("port") or cfg.get("port") or 0),
                     "endpoint": endpoint,
                     "common_address": st.get("common_address") or ch_def.get("rtu_addr") or rid,
@@ -2378,7 +2425,7 @@ class EmbeddedScada104Manager:
         db_path: Path,
         scada_root: Path,
         simulator_url: str,
-        first_iec104_port: int = 2405,
+        first_iec104_port: int | None = None,
         interval: float = 0.5,
         catalog_provider=None,
         scada_web_url: str = "",
@@ -2390,7 +2437,11 @@ class EmbeddedScada104Manager:
         _migrate_legacy_sqlite3_to_db(self.db_path, self.bridge_db_path)
         self.scada_root = Path(scada_root).resolve()
         self.simulator_url = simulator_url
-        self.first_iec104_port = int(first_iec104_port)
+        self.first_iec104_port = (
+            int(first_iec104_port)
+            if first_iec104_port is not None
+            else _CONFIG.get_port("scada104_iec104")
+        )
         self.interval = float(interval)
         self.catalog_provider = catalog_provider
         self.scada_web_url = str(scada_web_url or "").strip().rstrip("/")
@@ -2489,7 +2540,7 @@ def create_embedded_scada104_host(
     data_dir: Path | None = None,
     db_path: Path | None = None,
     scada_root: Path | None = None,
-    first_iec104_port: int = 2405,
+    first_iec104_port: int | None = None,
     interval: float = 0.5,
     scada_web_url: str = "",
     auto_reinit_on_schema_mismatch: bool = True,

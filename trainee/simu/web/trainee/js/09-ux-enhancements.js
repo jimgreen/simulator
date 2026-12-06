@@ -187,18 +187,65 @@
   }
 
   /**
+   * 兼容非 HTTPS（局域网 HTTP）与原生 <dialog open> Top Layer 的安全文本复制工具。
+   */
+  async function safeCopyText(rawText) {
+    const val = String(rawText ?? "");
+    if (!val) return false;
+    if (
+      typeof navigator !== "undefined"
+      && navigator.clipboard
+      && typeof navigator.clipboard.writeText === "function"
+      && window.isSecureContext !== false
+    ) {
+      try {
+        await navigator.clipboard.writeText(val);
+        return true;
+      } catch (_err) {
+        // 权限受限、焦点受限或非安全上下文时回退至 execCommand
+      }
+    }
+    const ta = document.createElement("textarea");
+    ta.value = val;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "-9999px";
+    ta.style.left = "-9999px";
+    ta.style.opacity = "0";
+    // 若存在打开的 <dialog open>，挂载至最顶层 dialog 内部避免 Top Layer 焦点拦截
+    const openDialogs = document.querySelectorAll("dialog[open]");
+    const mountHost = openDialogs.length
+      ? openDialogs[openDialogs.length - 1]
+      : (document.body || document.documentElement);
+    const prevActive = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    mountHost.appendChild(ta);
+    try {
+      ta.focus({ preventScroll: true });
+      ta.select();
+      ta.setSelectionRange(0, val.length);
+      return Boolean(document.execCommand && document.execCommand("copy"));
+    } catch (_err) {
+      return false;
+    } finally {
+      ta.remove();
+      if (prevActive && prevActive.isConnected) {
+        try {
+          prevActive.focus({ preventScroll: true });
+        } catch (_e) {}
+      }
+    }
+  }
+  window.__polarSafeCopyText = safeCopyText;
+
+  /**
    * 复制文本到剪贴板并给出轻量 Toast 反馈
    */
   async function copyTextWithFeedback(rawText) {
     const val = String(rawText || "").trim();
     if (!val) return;
-    try {
-      await navigator.clipboard.writeText(val);
-      if (typeof showUiToast === "function") {
-        showUiToast(tr("已复制到剪贴板"), "ok", 1800);
-      }
-    } catch (_err) {
-      // 降级静默处理
+    const ok = await safeCopyText(val);
+    if (ok && typeof showUiToast === "function") {
+      showUiToast(tr("已复制到剪贴板"), "ok", 1800);
     }
   }
 

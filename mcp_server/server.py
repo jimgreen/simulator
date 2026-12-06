@@ -16,11 +16,17 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from pathlib import Path
 from typing import Any, Literal, Optional
 
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
+
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+import config as _app_config
 
 from .client import (
     ANTARCTIC_WEATHER_PRESETS,
@@ -62,13 +68,20 @@ def create_mcp_server(
     client: Optional[PolarBackendClient] = None,
     *,
     name: str = "polar-microgrid-mcp",
-    host: str = "127.0.0.1",
-    port: int = 18730,
-    streamable_http_path: str = "/mcp",
+    host: Optional[str] = None,
+    port: Optional[int] = None,
+    streamable_http_path: Optional[str] = None,
     stateless_http: bool = False,
     json_response: bool = False,
 ) -> FastMCP:
     """构建并注册极地微电网仿真与智能调控系统 FastMCP 服务实例。"""
+    resolved_host = str(host).strip() if (host is not None and str(host).strip()) else _app_config.get_host()
+    resolved_port = int(port) if port is not None else _app_config.get_port("mcp")
+    resolved_path = (
+        str(streamable_http_path).strip()
+        if (streamable_http_path is not None and str(streamable_http_path).strip())
+        else str(_app_config.SERVICES.get("mcp", {}).get("path") or "/mcp")
+    )
     backend = client or PolarBackendClient()
     mcp = FastMCP(
         name=name,
@@ -82,9 +95,9 @@ def create_mcp_server(
             "安全约定：标注 [只读] 的工具无副作用可直接调用；标注 [高危控机] / [高危写操作] / [高危删除] "
             "且 destructiveHint=true 的工具会改变物理仿真运行态、下发真实控制指令或覆盖/删除数据，调用前请确认意图。"
         ),
-        host=host,
-        port=port,
-        streamable_http_path=streamable_http_path,
+        host=resolved_host,
+        port=resolved_port,
+        streamable_http_path=resolved_path,
         stateless_http=stateless_http,
         json_response=json_response,
     )

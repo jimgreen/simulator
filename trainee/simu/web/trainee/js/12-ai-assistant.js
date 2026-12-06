@@ -1740,8 +1740,59 @@
     setTimeout(() => URL.revokeObjectURL(url), 15000);
   }
 
+  async function safeCopyText(rawText) {
+    const val = String(rawText ?? "");
+    if (!val) return false;
+    if (typeof window !== "undefined" && typeof window.__polarSafeCopyText === "function") {
+      return Boolean(await window.__polarSafeCopyText(val));
+    }
+    if (
+      typeof navigator !== "undefined"
+      && navigator.clipboard
+      && typeof navigator.clipboard.writeText === "function"
+      && (typeof window === "undefined" || window.isSecureContext !== false)
+    ) {
+      try {
+        await navigator.clipboard.writeText(val);
+        return true;
+      } catch (_err) {
+        // 非安全上下文或权限受限时回退 execCommand
+      }
+    }
+    const ta = document.createElement("textarea");
+    ta.value = val;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "-9999px";
+    ta.style.left = "-9999px";
+    ta.style.opacity = "0";
+    // 存在打开的 <dialog open> 时挂载到顶层 dialog 内避免 Top Layer 焦点拦截
+    const openDialogs = document.querySelectorAll("dialog[open]");
+    const mountHost = openDialogs.length
+      ? openDialogs[openDialogs.length - 1]
+      : (document.body || document.documentElement);
+    const prevActive = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    mountHost.appendChild(ta);
+    try {
+      ta.focus({ preventScroll: true });
+      ta.select();
+      ta.setSelectionRange(0, val.length);
+      return Boolean(document.execCommand && document.execCommand("copy"));
+    } catch (_e) {
+      return false;
+    } finally {
+      ta.remove();
+      if (prevActive && prevActive.isConnected) {
+        try {
+          prevActive.focus({ preventScroll: true });
+        } catch (_e) {}
+      }
+    }
+  }
+
   function copyToClipboard(text, btn) {
     const val = String(text || "");
+    if (!val) return;
     const done = () => {
       if (btn) {
         const old = btn.textContent;
@@ -1755,18 +1806,9 @@
         showToast(tr("已复制到剪贴板"), "ok");
       }
     };
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(val).then(done).catch(() => {});
-    } else {
-      const ta = document.createElement("textarea");
-      ta.value = val;
-      ta.style.position = "fixed";
-      ta.style.opacity = "0";
-      document.body.appendChild(ta);
-      ta.select();
-      try { document.execCommand("copy"); done(); } catch (_e) {}
-      ta.remove();
-    }
+    safeCopyText(val).then((ok) => {
+      if (ok) done();
+    }).catch(() => {});
   }
 
   // ==================== DOM 装配：顶栏按钮 + 可缩放工作台抽屉 ====================

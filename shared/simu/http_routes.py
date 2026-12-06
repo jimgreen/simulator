@@ -61,6 +61,7 @@ try:
         make_definition_archive,
         update_model_from_efile,
     )
+    from . import runtime_config as _runtime_config
     from .service import (
         DIAGRAM_FILE_NAME,
         MultiModelSimulator,
@@ -115,6 +116,7 @@ except ImportError:  # pragma: no cover - legacy direct-module compatibility.
         make_definition_archive,
         update_model_from_efile,
     )
+    from simu import runtime_config as _runtime_config
     from simu.service import (
         DIAGRAM_FILE_NAME,
         MultiModelSimulator,
@@ -319,8 +321,7 @@ def _discover_local_simulator_services(sim_url: Optional[str] = None) -> dict[st
     for raw in (
         sim_url,
         os.environ.get("SIMULATOR_PROXY_URL"),
-        "http://127.0.0.1:18710",
-        "http://127.0.0.1:8710",
+        _runtime_config.get_service_url("simulator"),
     ):
         url = str(raw or "").strip().rstrip("/")
         if url and url not in candidates:
@@ -1268,8 +1269,8 @@ class PolarMicrogridHandler(BaseHTTPRequestHandler):
         if teacher_base:
             parsed_base = urlparse(teacher_base)
             if parsed_base.scheme in {"http", "https"} and parsed_base.hostname:
-                return f"{parsed_base.scheme}://{parsed_base.hostname}:18710"
-        return "http://127.0.0.1:18710"
+                return f"{parsed_base.scheme}://{parsed_base.hostname}:{_runtime_config.get_port('simulator')}"
+        return _runtime_config.get_service_url("simulator")
 
     def _trainee_control_telemetry(self, target: PolarMicrogridSimulator) -> dict[str, Any]:
         """轻量收集学员台当前接收状态、新能源调控真实运行模式及远程指令下发计数。"""
@@ -2797,7 +2798,7 @@ class ManagedThreadingHTTPServer(ThreadingHTTPServer):
 
 
 def make_http_server(
-    server_address: tuple[str, int],
+    server_address: Optional[tuple[Optional[str], Optional[int]]],
     service: PolarMicrogridSimulator | MultiModelSimulator,
     *,
     role: str = "simulator",
@@ -2808,6 +2809,13 @@ def make_http_server(
     direct_simulator_ui: bool = False,
 ) -> ThreadingHTTPServer:
     normalized_role = role.lower()
+    default_port = _runtime_config.get_port("trainee" if normalized_role == "trainee" else "simulator")
+    raw_host = server_address[0] if server_address else None
+    raw_port = server_address[1] if server_address else None
+    bound_host = str(raw_host).strip() if (raw_host is not None and str(raw_host).strip()) else _runtime_config.get_host()
+    bound_port = int(raw_port) if raw_port is not None else default_port
+    resolved_address = (bound_host, bound_port)
+    loopback_host = "127.0.0.1" if bound_host in {"0.0.0.0", "::", ""} else bound_host
     resolved_static = (
         Path(static_root).resolve()
         if static_root is not None
@@ -2834,7 +2842,7 @@ def make_http_server(
     )
     ai_harness = PolarAiHarness(
         role=normalized_role,
-        self_base_url=f"http://127.0.0.1:{int(server_address[1]) or (18720 if normalized_role == 'trainee' else 18710)}",
+        self_base_url=f"http://{loopback_host}:{bound_port or default_port}",
         runtime_root=Path(runtime_root),
         peer_base_url=normalized_sim_url,
     )
@@ -2850,7 +2858,7 @@ def make_http_server(
         response_cache=EncodedResponseCache(),
         ai_harness=ai_harness,
     )
-    srv = ManagedThreadingHTTPServer(server_address, context)
-    ai_harness.self_base_url = f"http://127.0.0.1:{srv.server_port}"
+    srv = ManagedThreadingHTTPServer(resolved_address, context)
+    ai_harness.self_base_url = f"http://{loopback_host}:{srv.server_port}"
     srv.ai_harness = ai_harness  # type: ignore[attr-defined]
     return srv

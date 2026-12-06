@@ -235,12 +235,10 @@ def get_workspace_dir(
         anchor = Path(base_dir).resolve() if base_dir is not None else Path.cwd().resolve()
         return _resolve_workspace_path(ws_arg, base_dir=anchor)
 
-    env_ws = _first_env(WORKSPACE_ENV_VARS)
-    if env_ws:
-        anchor = Path(base_dir).resolve() if base_dir is not None else REPO_ROOT
-        return _resolve_workspace_path(env_ws, base_dir=anchor)
+    if base_dir is None and get_config().path_overridden:
+        return get_config().workspace
 
-    return _resolve_workspace_path(WORKSPACE, base_dir=REPO_ROOT)
+    return resolve_config(base_dir=base_dir or REPO_ROOT).workspace
 
 
 def get_role_data_dir(
@@ -259,6 +257,8 @@ def get_role_data_dir(
         or (scene is not None and str(scene).strip() != "")
         or has_workspace_env_override()
         or has_scene_env_override()
+        or bool(_first_env(RUNTIME_ENV_VARS))
+        or get_config().path_overridden
     )
     if not explicit_override and startup_data_dir is not None and str(startup_data_dir).strip():
         candidate = Path(str(startup_data_dir).strip()).expanduser()
@@ -337,12 +337,11 @@ def get_scada104_db_path(
 
 
 def get_service_url(role: str) -> str:
-    cfg = SERVICES.get(role, {})
-    host = str(cfg.get("host") or HOST).strip()
-    if host == "0.0.0.0":
+    norm_role = _normalize_service_key(role)
+    host = get_host()
+    if host in {"0.0.0.0", "::"}:
         host = "127.0.0.1"
-    default_port = PORTS["trainee"] if role == "trainee" else PORTS["simulator"]
-    port = int(cfg.get("port") or default_port)
+    port = get_port(norm_role)
     return f"http://{host}:{port}"
 
 
@@ -637,45 +636,51 @@ def get_config() -> RuntimeConfig:
         return _ACTIVE_CONFIG
 
 
-def get_workspace(override: str | os.PathLike[str] | None = None) -> Path:
+def get_workspace(
+    override: str | os.PathLike[str] | None = None,
+    *,
+    base_dir: Path | None = None,
+) -> Path:
     if override is not None and os.fspath(override).strip():
-        return _resolve_workspace_path(override)
-    return get_workspace_dir()
+        return _resolve_workspace_path(override, base_dir=base_dir)
+    if base_dir is not None or not get_config().path_overridden:
+        return resolve_config(base_dir=base_dir).workspace
+    return get_config().workspace
 
 
 def get_runtime(override: str | os.PathLike[str] | None = None) -> str:
     if override is not None:
         return normalize_subpath(override, field_name="runtime")
-    env_rt = _read_env(*RUNTIME_ENV_VARS)
-    if env_rt is not None:
-        return normalize_subpath(env_rt, field_name="runtime")
-    return get_config().runtime
+    return resolve_config().runtime if not get_config().path_overridden else get_config().runtime
 
 
 def get_scene(scene: str | os.PathLike[str] | None = None) -> str:
     if scene is not None and os.fspath(scene).strip():
         return os.fspath(scene).strip().replace("\\", "/").strip("/")
-    env_sc = _first_env(SCENE_ENV_VARS)
-    if env_sc:
-        return env_sc.replace("\\", "/").strip("/")
+    if not get_config().path_overridden:
+        env_sc = _first_env(SCENE_ENV_VARS)
+        if env_sc:
+            return env_sc.replace("\\", "/").strip("/")
+        return resolve_config().scene
     return get_config().scene
 
 
 def get_host(override: str | None = None) -> str:
     if override is not None and str(override).strip():
         return normalize_host(override, default=HOST)
-    return get_config().host
+    return resolve_config().host if not get_config().overridden else get_config().host
 
 
 def get_port(service: str | None = None, *, override: int | str | None = None) -> int:
-    base_port = get_config().get_port(service)
+    base_cfg = resolve_config(service=service) if not get_config().overridden else get_config()
+    base_port = base_cfg.get_port(service)
     if override is not None and (not isinstance(override, str) or override.strip()):
         return normalize_port(override, default=base_port)
     return base_port
 
 
 def get_ports() -> dict[str, int]:
-    return get_config().ports_dict
+    return resolve_config().ports_dict if not get_config().overridden else get_config().ports_dict
 
 
 def get_scene_dir(

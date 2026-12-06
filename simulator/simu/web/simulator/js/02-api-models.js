@@ -2217,16 +2217,61 @@ async function copyTraineeLink() {
     setTraineeLinkMessage("暂无可复制的模拟台服务地址。", "error");
     return;
   }
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(input.value);
-    } else {
-      input.focus();
-      input.select();
-      document.execCommand("copy");
+  const text = String(input.value);
+  let copied = false;
+  if (typeof window !== "undefined" && typeof window.__polarSafeCopyText === "function") {
+    copied = Boolean(await window.__polarSafeCopyText(text));
+  } else {
+    if (
+      typeof navigator !== "undefined"
+      && navigator.clipboard
+      && typeof navigator.clipboard.writeText === "function"
+      && (typeof window === "undefined" || window.isSecureContext !== false)
+    ) {
+      try {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      } catch (_err) {
+        copied = false;
+      }
     }
+    if (!copied) {
+      try {
+        input.focus({ preventScroll: true });
+        input.select();
+        copied = Boolean(document.execCommand && document.execCommand("copy"));
+      } catch (_err) {
+        copied = false;
+      }
+    }
+    if (!copied) {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.top = "-9999px";
+      ta.style.left = "-9999px";
+      ta.style.opacity = "0";
+      const openDialogs = document.querySelectorAll("dialog[open]");
+      const mountHost = openDialogs.length
+        ? openDialogs[openDialogs.length - 1]
+        : (document.body || document.documentElement);
+      mountHost.appendChild(ta);
+      try {
+        ta.focus({ preventScroll: true });
+        ta.select();
+        ta.setSelectionRange(0, text.length);
+        copied = Boolean(document.execCommand && document.execCommand("copy"));
+      } catch (_err) {
+        copied = false;
+      } finally {
+        ta.remove();
+      }
+    }
+  }
+  if (copied) {
     setTraineeLinkMessage("模拟台服务地址已复制。", "ok");
-  } catch (_error) {
+  } else {
     input.focus();
     input.select();
     setTraineeLinkMessage("复制失败，请手动复制输入框中的服务地址。", "error");

@@ -37,27 +37,34 @@ def _load_create_mcp_server():
 def build_streamable_http_app(
     client: Optional[PolarBackendClient] = None,
     *,
-    host: str = "127.0.0.1",
-    port: int = 18730,
-    primary_path: str = "/mcp",
+    host: Optional[str] = None,
+    port: Optional[int] = None,
+    primary_path: Optional[str] = None,
     alias_path: str = "/api/mcp",
     stateless_http: bool = False,
     json_response: bool = False,
 ) -> Any:
     """构建同时兼容 `/mcp` 与 `/api/mcp` 及 `GET /health` 的 Streamable HTTP ASGI 应用。"""
+    resolved_host = str(host).strip() if (host is not None and str(host).strip()) else _app_config.get_host()
+    resolved_port = int(port) if port is not None else _app_config.get_port("mcp")
+    resolved_primary = (
+        str(primary_path).strip()
+        if (primary_path is not None and str(primary_path).strip())
+        else str(_app_config.SERVICES.get("mcp", {}).get("path") or "/mcp")
+    )
     backend = client or PolarBackendClient()
     create_mcp_server = _load_create_mcp_server()
     mcp = create_mcp_server(
         backend,
-        host=host,
-        port=port,
-        streamable_http_path=primary_path,
+        host=resolved_host,
+        port=resolved_port,
+        streamable_http_path=resolved_primary,
         stateless_http=stateless_http,
         json_response=json_response,
     )
     inner_app = mcp.streamable_http_app()
 
-    norm_primary = "/" + primary_path.strip("/")
+    norm_primary = "/" + resolved_primary.strip("/")
     norm_alias = "/" + alias_path.strip("/") if alias_path else ""
 
     async def asgi_wrapper(scope: dict[str, Any], receive: Callable[..., Any], send: Callable[..., Any]) -> None:
@@ -110,9 +117,11 @@ def build_streamable_http_app(
 
 def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     mcp_defaults = _app_config.SERVICES.get("mcp", {})
-    default_host = str(mcp_defaults.get("host") or "127.0.0.1")
-    default_port = int(mcp_defaults.get("port") or 18730)
+    default_host = _app_config.get_host()
+    default_port = _app_config.get_port("mcp")
     default_path = str(mcp_defaults.get("path") or "/mcp")
+    default_sim_url = _app_config.get_service_url("simulator")
+    default_trainee_url = _app_config.get_service_url("trainee")
     parser = argparse.ArgumentParser(
         description="极地微电网仿真与智能调控系统 MCP 服务端（默认 Streamable HTTP: /mcp 与 /api/mcp）"
     )
@@ -125,29 +134,29 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--host",
-        default=os.environ.get("POLAR_MCP_HOST", default_host),
-        help=f"HTTP 监听主机，默认 {default_host}",
+        default=None,
+        help=f"HTTP 监听主机（未指定时依次回退 POLAR_MCP_HOST / config.HOST，当前默认 {default_host}）",
     )
     parser.add_argument(
         "--port",
         type=int,
-        default=int(os.environ.get("POLAR_MCP_PORT", str(default_port))),
-        help=f"HTTP 监听端口，默认 {default_port}",
+        default=None,
+        help=f"HTTP 监听端口（未指定时依次回退 POLAR_MCP_PORT / config.PORTS['mcp']，当前默认 {default_port}）",
     )
     parser.add_argument(
         "--path",
-        default=os.environ.get("POLAR_MCP_PATH", default_path),
-        help=f"Streamable HTTP 主端点路径，默认 {default_path}（同时自动兼容 /api/mcp）",
+        default=None,
+        help=f"Streamable HTTP 主端点路径（默认 {default_path}，同时自动兼容 /api/mcp）",
     )
     parser.add_argument(
         "--simulator-url",
-        default=os.environ.get("POLAR_SIMULATOR_URL", DEFAULT_SIMULATOR_URL),
-        help=f"教员端控制面地址，默认 {DEFAULT_SIMULATOR_URL}",
+        default=None,
+        help=f"教员端控制面地址（未指定时回退 POLAR_SIMULATOR_URL / config.py，当前默认 {default_sim_url}）",
     )
     parser.add_argument(
         "--trainee-url",
-        default=os.environ.get("POLAR_TRAINEE_URL", DEFAULT_TRAINEE_URL),
-        help=f"学员端调控台地址，默认 {DEFAULT_TRAINEE_URL}",
+        default=None,
+        help=f"学员端调控台地址（未指定时回退 POLAR_TRAINEE_URL / config.py，当前默认 {default_trainee_url}）",
     )
     parser.add_argument(
         "--stateless",
@@ -167,9 +176,45 @@ def main(argv: Optional[list[str]] = None) -> None:
         raise SystemExit("Python 3.11 or newer is required.")
     args = parse_args(argv)
     eff = _app_config.apply_workspace_scene_args(args)
+    host = (
+        str(args.host).strip()
+        if (args.host is not None and str(args.host).strip())
+        else (str(os.environ.get("POLAR_MCP_HOST", "") or "").strip() or _app_config.get_host())
+    )
+    raw_env_port = str(os.environ.get("POLAR_MCP_PORT", "") or "").strip()
+    if args.port is not None:
+        port = int(args.port)
+    elif raw_env_port:
+        port = int(raw_env_port)
+    else:
+        port = _app_config.get_port("mcp")
+    path = (
+        str(args.path).strip()
+        if (args.path is not None and str(args.path).strip())
+        else (
+            str(os.environ.get("POLAR_MCP_PATH", "") or "").strip()
+            or str(_app_config.SERVICES.get("mcp", {}).get("path") or "/mcp")
+        )
+    )
+    simulator_url = (
+        str(args.simulator_url).strip()
+        if (args.simulator_url is not None and str(args.simulator_url).strip())
+        else (
+            str(os.environ.get("POLAR_SIMULATOR_URL", "") or "").strip()
+            or _app_config.get_service_url("simulator")
+        )
+    )
+    trainee_url = (
+        str(args.trainee_url).strip()
+        if (args.trainee_url is not None and str(args.trainee_url).strip())
+        else (
+            str(os.environ.get("POLAR_TRAINEE_URL", "") or "").strip()
+            or _app_config.get_service_url("trainee")
+        )
+    )
     client = PolarBackendClient(
-        simulator_url=args.simulator_url,
-        trainee_url=args.trainee_url,
+        simulator_url=simulator_url,
+        trainee_url=trainee_url,
     )
 
     if args.transport == "streamable-http":
@@ -182,19 +227,19 @@ def main(argv: Optional[list[str]] = None) -> None:
                 f'"{sys.executable}" -m pip install -r "{req_file}"'
             ) from exc
 
-        primary = "/" + str(args.path or "/mcp").strip("/")
+        primary = "/" + str(path or "/mcp").strip("/")
         app = build_streamable_http_app(
             client,
-            host=args.host,
-            port=args.port,
+            host=host,
+            port=port,
             primary_path=primary,
             alias_path="/api/mcp",
             stateless_http=bool(args.stateless),
             json_response=bool(args.json_response),
         )
         print(
-            f"polar-microgrid MCP (Streamable HTTP): http://{args.host}:{args.port}{primary}"
-            f"  (alias: http://{args.host}:{args.port}/api/mcp, health: http://{args.host}:{args.port}/health)",
+            f"polar-microgrid MCP (Streamable HTTP): http://{host}:{port}{primary}"
+            f"  (alias: http://{host}:{port}/api/mcp, health: http://{host}:{port}/health)",
             flush=True,
         )
         print(
@@ -202,11 +247,11 @@ def main(argv: Optional[list[str]] = None) -> None:
             f"| workspace: {eff['workspace']} | scene: {eff['scene']}",
             flush=True,
         )
-        uvicorn.run(app, host=args.host, port=args.port, log_level="info")
+        uvicorn.run(app, host=host, port=port, log_level="info")
         return
 
     create_mcp_server = _load_create_mcp_server()
-    mcp = create_mcp_server(client, host=args.host, port=args.port)
+    mcp = create_mcp_server(client, host=host, port=port)
     mcp.run(transport=args.transport)
 
 

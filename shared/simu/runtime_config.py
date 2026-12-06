@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import os
+import sys
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Mapping, Sequence
@@ -23,11 +24,30 @@ def _load_root_config_module() -> ModuleType | None:
     """加载同级仓库根目录下的 `config.py`（仅探测直接上级目录，不越界遍历）。"""
     if not _CANDIDATE_CONFIG_FILE.is_file():
         return None
-    spec = importlib.util.spec_from_file_location("_polar_simu_root_config", _CANDIDATE_CONFIG_FILE)
+    target_path = _CANDIDATE_CONFIG_FILE.resolve()
+    existing_config = sys.modules.get("config")
+    existing_file = getattr(existing_config, "__file__", None)
+    if existing_config is not None and existing_file:
+        try:
+            if Path(existing_file).resolve() == target_path:
+                return existing_config
+        except OSError:
+            pass
+    module_name = "_polar_simu_root_config"
+    cached = sys.modules.get(module_name)
+    if cached is not None:
+        return cached
+    spec = importlib.util.spec_from_file_location(module_name, _CANDIDATE_CONFIG_FILE)
     if spec is None or spec.loader is None:
         return None
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    # Python 3.11+ 的 @dataclass + from __future__ import annotations 要求模块先注册进 sys.modules
+    sys.modules[module_name] = module
+    try:
+        spec.loader.exec_module(module)
+    except Exception:
+        sys.modules.pop(module_name, None)
+        raise
     return module
 
 
@@ -36,26 +56,46 @@ _ROOT_CONFIG = _load_root_config_module()
 if _ROOT_CONFIG is not None:
     REPO_ROOT: Path = _ROOT_CONFIG.REPO_ROOT
     WORKSPACE: str = _ROOT_CONFIG.WORKSPACE
+    RUNTIME: str = _ROOT_CONFIG.RUNTIME
     SCENE: str = _ROOT_CONFIG.SCENE
+    HOST: str = _ROOT_CONFIG.HOST
+    PORT: int = _ROOT_CONFIG.PORT
+    PORTS: dict[str, int] = _ROOT_CONFIG.PORTS
     DEFAULT_SCENE_DOMAIN: str = _ROOT_CONFIG.DEFAULT_SCENE_DOMAIN
     MODULE_SUBDIR: str = _ROOT_CONFIG.MODULE_SUBDIR
     SERVICES: dict[str, dict[str, Any]] = _ROOT_CONFIG.SERVICES
     WORKSPACE_ENV_VARS: tuple[str, ...] = _ROOT_CONFIG.WORKSPACE_ENV_VARS
+    RUNTIME_ENV_VARS: tuple[str, ...] = _ROOT_CONFIG.RUNTIME_ENV_VARS
     SCENE_ENV_VARS: tuple[str, ...] = _ROOT_CONFIG.SCENE_ENV_VARS
     DEFAULT_SIMULATOR_URL: str = _ROOT_CONFIG.DEFAULT_SIMULATOR_URL
     DEFAULT_TRAINEE_URL: str = _ROOT_CONFIG.DEFAULT_TRAINEE_URL
 
+    normalize_subpath = _ROOT_CONFIG.normalize_subpath
+    normalize_host = _ROOT_CONFIG.normalize_host
+    normalize_port = _ROOT_CONFIG.normalize_port
+    resolve_config = _ROOT_CONFIG.resolve_config
+    get_config = _ROOT_CONFIG.get_config
+    configure = _ROOT_CONFIG.configure
+    reset_config = _ROOT_CONFIG.reset_config
     has_workspace_env_override = _ROOT_CONFIG.has_workspace_env_override
     has_scene_env_override = _ROOT_CONFIG.has_scene_env_override
+    get_workspace = _ROOT_CONFIG.get_workspace
     get_workspace_dir = _ROOT_CONFIG.get_workspace_dir
+    get_runtime = _ROOT_CONFIG.get_runtime
     get_scene = _ROOT_CONFIG.get_scene
+    get_host = _ROOT_CONFIG.get_host
+    get_port = _ROOT_CONFIG.get_port
+    get_ports = _ROOT_CONFIG.get_ports
     get_scene_dir = _ROOT_CONFIG.get_scene_dir
+    get_sqldb_dir = _ROOT_CONFIG.get_sqldb_dir
     get_role_data_dir = _ROOT_CONFIG.get_role_data_dir
     get_models_dir = _ROOT_CONFIG.get_models_dir
     get_runtime_dir = _ROOT_CONFIG.get_runtime_dir
     get_scada104_db_path = _ROOT_CONFIG.get_scada104_db_path
     get_service_url = _ROOT_CONFIG.get_service_url
     get_runtime_summary = _ROOT_CONFIG.get_runtime_summary
+    add_config_arguments = _ROOT_CONFIG.add_config_arguments
+    apply_cli_config = _ROOT_CONFIG.apply_cli_config
     add_workspace_scene_args = _ROOT_CONFIG.add_workspace_scene_args
     resolve_workspace_scene = _ROOT_CONFIG.resolve_workspace_scene
     apply_workspace_scene_args = _ROOT_CONFIG.apply_workspace_scene_args
@@ -65,16 +105,28 @@ else:
     # 独立搬迁隔离部署模式（未随包拷贝仓库根 config.py）下的同构回退实现
     REPO_ROOT = _CANDIDATE_REPO_ROOT
     WORKSPACE = "../workspace"
-    SCENE = "simulation/qinling"
+    RUNTIME = "simulation"
+    SCENE = "qinling"
+    HOST = "127.0.0.1"
+    PORT = 18710
+    PORTS = {
+        "simulator": 18710,
+        "first_service": 18711,
+        "trainee": 18720,
+        "mcp": 18730,
+        "scada104_web": 8878,
+        "scada104_iec104": 2405,
+    }
     DEFAULT_SCENE_DOMAIN = "simulation"
     MODULE_SUBDIR = "simulator"
     SERVICES = {
-        "simulator": {"host": "127.0.0.1", "port": 18710, "first_service_port": 18711},
-        "trainee": {"host": "127.0.0.1", "port": 18720},
-        "mcp": {"host": "127.0.0.1", "port": 18730, "path": "/mcp"},
-        "scada104": {"host": "127.0.0.1", "web_port": 8878, "first_iec104_port": 2405},
+        "simulator": {"host": HOST, "port": PORTS["simulator"], "first_service_port": PORTS["first_service"]},
+        "trainee": {"host": HOST, "port": PORTS["trainee"]},
+        "mcp": {"host": HOST, "port": PORTS["mcp"], "path": "/mcp"},
+        "scada104": {"host": HOST, "web_port": PORTS["scada104_web"], "first_iec104_port": PORTS["scada104_iec104"]},
     }
     WORKSPACE_ENV_VARS = ("SIMULATOR_WORKSPACE", "POWER_SIMU_WORKSPACE")
+    RUNTIME_ENV_VARS = ("SIMULATOR_RUNTIME", "SIMULATOR_RUNTIME_NAME", "POWER_SIMU_RUNTIME")
     SCENE_ENV_VARS = ("SIMULATOR_SCENE", "POWER_SIMU_SCENE")
 
     def _first_env(names: Sequence[str]) -> str:
@@ -226,13 +278,44 @@ else:
             / "scdfe_s.db"
         ).resolve()
 
+    def get_workspace(override: str | Path | None = None, *, base_dir: Path | None = None) -> Path:
+        return get_workspace_dir(override, base_dir=base_dir)
+
+    def get_runtime(override: str | None = None) -> str:
+        if override is not None:
+            return str(override).strip().replace("\\", "/").strip("/")
+        env_rt = _first_env(RUNTIME_ENV_VARS)
+        if env_rt:
+            return env_rt.replace("\\", "/").strip("/")
+        return str(RUNTIME).strip().replace("\\", "/").strip("/")
+
+    def get_host(override: str | None = None) -> str:
+        if override is not None and str(override).strip():
+            return str(override).strip()
+        env_host = str(os.environ.get("SIMULATOR_HOST", "") or "").strip()
+        return env_host or str(HOST).strip() or "127.0.0.1"
+
+    def get_ports() -> dict[str, int]:
+        return {k.lower(): int(v) for k, v in PORTS.items()}
+
+    def get_port(service: str | None = None, *, override: int | str | None = None) -> int:
+        if override is not None and (not isinstance(override, str) or override.strip()):
+            return int(str(override).strip())
+        if service is not None and str(service).strip():
+            key = str(service).strip().lower()
+            env_name = f"SIMULATOR_{key.upper()}_PORT"
+            env_val = str(os.environ.get(env_name, "") or "").strip()
+            if env_val:
+                return int(env_val)
+            return int(PORTS.get(key, PORT))
+        env_port = str(os.environ.get("SIMULATOR_PORT", "") or "").strip()
+        return int(env_port) if env_port else int(PORT)
+
     def get_service_url(role: str) -> str:
-        cfg = SERVICES.get(role, {})
-        host = str(cfg.get("host") or "127.0.0.1").strip()
-        if host == "0.0.0.0":
+        host = get_host()
+        if host in {"0.0.0.0", "::"}:
             host = "127.0.0.1"
-        default_port = 18720 if role == "trainee" else 18710
-        port = int(cfg.get("port") or default_port)
+        port = get_port(role)
         return f"http://{host}:{port}"
 
     def get_runtime_summary(
