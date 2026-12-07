@@ -45,6 +45,36 @@ _CONFIG = _load_runtime_config()
 WORKSPACE_ROOT = _CONFIG.get_workspace_dir()
 DEFAULT_HTTP_TIMEOUT = 5.0
 DEFAULT_OFFLINE_FAILURE_THRESHOLD = 3
+SQLITE_WRITE_MAX_ATTEMPTS = 6
+SQLITE_WRITE_BASE_DELAY = 0.05
+SQLITE_WRITE_MAX_DELAY = 0.5
+
+
+def _is_sqlite_busy_error(exc: BaseException) -> bool:
+    """判断异常是否为 SQLite 并发锁冲突（SQLITE_BUSY / database is locked）。"""
+    if not isinstance(exc, sqlite3.OperationalError):
+        return False
+    msg = str(exc).lower()
+    return ("locked" in msg) or ("busy" in msg)
+
+
+def _run_sqlite_write_with_retry(
+    fn,
+    *,
+    max_attempts: int = SQLITE_WRITE_MAX_ATTEMPTS,
+    base_delay: float = SQLITE_WRITE_BASE_DELAY,
+    max_delay: float = SQLITE_WRITE_MAX_DELAY,
+):
+    """对 SQLite 写事务执行轻量指数退避重试，缓解跨进程瞬时 SQLITE_BUSY / locked。"""
+    delay = base_delay
+    for attempt in range(max(1, int(max_attempts))):
+        try:
+            return fn()
+        except sqlite3.OperationalError as exc:
+            if not _is_sqlite_busy_error(exc) or attempt + 1 >= max_attempts:
+                raise
+            time.sleep(min(delay, max_delay))
+            delay = min(delay * 2.0, max_delay)
 
 
 def get_workspace_root() -> Path:
@@ -349,8 +379,8 @@ class Bridge:
         migrate_bridge_tables_out(server.store.db_path, self.bridge_db_path)
 
     def _bridge_con(self):
-        con = sqlite3.connect(self.bridge_db_path, timeout=15)
-        con.execute("PRAGMA busy_timeout=15000")
+        con = sqlite3.connect(self.bridge_db_path, timeout=30)
+        con.execute("PRAGMA busy_timeout=30000")
         return con
 
     def is_bound_rtu(self, rtu):
@@ -377,43 +407,126 @@ class Bridge:
                 self._model_rtu_cache[model] = rtu_id
                 return rtu_id
         store = self.server.store
-        with closing(self._bridge_con()) as bdb, bdb:
-            bdb.execute("BEGIN IMMEDIATE")
-            row = bdb.execute("SELECT rtu_id FROM simulator104_models WHERE model=?", (model,)).fetchone()
-            if row:
-                rtu_id = int(row[0])
-                self._model_rtu_cache[model] = rtu_id
-                return rtu_id
-            used_bridge = {
-                int(value)
-                for value, in bdb.execute("SELECT rtu_id FROM simulator104_models")
-                if value is not None
-            }
-            with store.connection() as db, db:
-                db.execute("BEGIN IMMEDIATE")
-                used = used_bridge | {int(value) for value, in db.execute(
-                    "SELECT rtu_id FROM fes_rtu_define UNION SELECT channel_id FROM fes_rtu_define "
-                    "UNION SELECT channel_id FROM fes_channel_iec104_define "
-                    "UNION SELECT id FROM fes_channel_iec104_define"
-                ) if value is not None}
-                ports = {int(port) for port, in db.execute(
-                    "SELECT remote_port FROM fes_channel_iec104_define WHERE remote_port IS NOT NULL")}
-                rtu = next((number for number in range(1, 65535) if number not in used), None)
-                if rtu is None:
-                    raise RuntimeError("没有可分配的 IEC104 RTU 编号")
-                port = next(
-                    (number for number in range(self.first_port, 65536)
-                     if number not in ports and port_available(number)),
-                    None,
-                )
-                if port is None:
-                    raise RuntimeError("没有可分配的本机 IEC104 监听端口")
-                default_host = _CONFIG.get_host()
-                db.execute("INSERT INTO fes_channel_iec104_define (id,name,channel_id,rtu_addr,remote_host,remote_port) "
-                           "VALUES (?,?,?,?,?,?)", (rtu, model, rtu, rtu, default_host, port))
-                db.execute("INSERT INTO fes_rtu_define (rtu_id,channel_id,channel_type,name,process_enable) VALUES (?,?,'iec104',?,1)",
-                           (rtu, rtu, model))
-            bdb.execute("INSERT INTO simulator104_models VALUES (?,?)", (model, rtu))
+
+        def _allocate_and_bind():
+            # 阶段 1：事务外只读预探测候选 RTU 与端口（含 socket 端口探测），绝不在双库写锁内执行耗时 I/O
+            with closing(self._bridge_con()) as bdb_ro:
+                row_ro = bdb_ro.execute(
+                    "SELECT rtu_id FROM simulator104_models WHERE model=?",
+                    (model,),
+                ).fetchone()
+                if row_ro:
+                    return int(row_ro[0])
+                used_bridge_ro = {
+                    int(value)
+                    for value, in bdb_ro.execute("SELECT rtu_id FROM simulator104_models")
+                    if value is not None
+                }
+            with store.connection() as db_ro:
+                used_ro = used_bridge_ro | {
+                    int(value)
+                    for value, in db_ro.execute(
+                        "SELECT rtu_id FROM fes_rtu_define UNION SELECT channel_id FROM fes_rtu_define "
+                        "UNION SELECT channel_id FROM fes_channel_iec104_define "
+                        "UNION SELECT id FROM fes_channel_iec104_define"
+                    )
+                    if value is not None
+                }
+                ports_ro = {
+                    int(port)
+                    for port, in db_ro.execute(
+                        "SELECT remote_port FROM fes_channel_iec104_define WHERE remote_port IS NOT NULL"
+                    )
+                }
+            cand_rtu = next((number for number in range(1, 65535) if number not in used_ro), None)
+            if cand_rtu is None:
+                raise RuntimeError("没有可分配的 IEC104 RTU 编号")
+            cand_port = next(
+                (
+                    number
+                    for number in range(self.first_port, 65536)
+                    if number not in ports_ro and port_available(number)
+                ),
+                None,
+            )
+            if cand_port is None:
+                raise RuntimeError("没有可分配的本机 IEC104 监听端口")
+            default_host = _CONFIG.get_host()
+
+            # 阶段 2：极短窗口内持 BEGIN IMMEDIATE 复核无冲突并原子插入，显著缩短双库嵌套持锁时间
+            with closing(self._bridge_con()) as bdb, bdb:
+                bdb.execute("BEGIN IMMEDIATE")
+                row = bdb.execute("SELECT rtu_id FROM simulator104_models WHERE model=?", (model,)).fetchone()
+                if row:
+                    return int(row[0])
+                used_bridge = {
+                    int(value)
+                    for value, in bdb.execute("SELECT rtu_id FROM simulator104_models")
+                    if value is not None
+                }
+                with store.connection() as db, db:
+                    db.execute("BEGIN IMMEDIATE")
+                    rtu = cand_rtu
+                    port = cand_port
+                    rtu_conflict = (
+                        rtu in used_bridge
+                        or db.execute(
+                            "SELECT 1 FROM fes_rtu_define WHERE rtu_id=? OR channel_id=? "
+                            "UNION SELECT 1 FROM fes_channel_iec104_define WHERE id=? OR channel_id=? LIMIT 1",
+                            (rtu, rtu, rtu, rtu),
+                        ).fetchone()
+                        is not None
+                    )
+                    port_conflict = (
+                        db.execute(
+                            "SELECT 1 FROM fes_channel_iec104_define WHERE remote_port=? LIMIT 1",
+                            (port,),
+                        ).fetchone()
+                        is not None
+                    )
+                    if rtu_conflict or port_conflict:
+                        used = used_bridge | {
+                            int(value)
+                            for value, in db.execute(
+                                "SELECT rtu_id FROM fes_rtu_define UNION SELECT channel_id FROM fes_rtu_define "
+                                "UNION SELECT channel_id FROM fes_channel_iec104_define "
+                                "UNION SELECT id FROM fes_channel_iec104_define"
+                            )
+                            if value is not None
+                        }
+                        ports = {
+                            int(p)
+                            for p, in db.execute(
+                                "SELECT remote_port FROM fes_channel_iec104_define WHERE remote_port IS NOT NULL"
+                            )
+                        }
+                        rtu = next((number for number in range(1, 65535) if number not in used), None)
+                        if rtu is None:
+                            raise RuntimeError("没有可分配的 IEC104 RTU 编号")
+                        port = next(
+                            (
+                                number
+                                for number in range(self.first_port, 65536)
+                                if number not in ports and port_available(number)
+                            ),
+                            None,
+                        )
+                        if port is None:
+                            raise RuntimeError("没有可分配的本机 IEC104 监听端口")
+                    db.execute(
+                        "INSERT INTO fes_channel_iec104_define (id,name,channel_id,rtu_addr,remote_host,remote_port) "
+                        "VALUES (?,?,?,?,?,?)",
+                        (rtu, model, rtu, rtu, default_host, port),
+                    )
+                    db.execute(
+                        "INSERT INTO fes_rtu_define (rtu_id,channel_id,channel_type,name,process_enable) "
+                        "VALUES (?,?,'iec104',?,1)",
+                        (rtu, rtu, model),
+                    )
+                bdb.execute("INSERT INTO simulator104_models VALUES (?,?)", (model, rtu))
+                return rtu
+
+        rtu = _run_sqlite_write_with_retry(_allocate_and_bind)
         self._model_rtu_cache[model] = rtu
         return rtu
 
@@ -482,71 +595,98 @@ class Bridge:
                     yc_batch.append((val, quality, now, val, quality, now, rtu, no))
                 else:
                     yx_batch.append((val, quality, now, rtu, no))
-            with self.server.store.connection() as db, db:
-                db.execute("BEGIN IMMEDIATE")
-                if yc_batch:
-                    db.executemany(
-                        "UPDATE fes_yc_define SET value=?,status=?,refresh_time=?,raw_value=?,raw_status=?,raw_time=? "
-                        "WHERE rtu_id=? AND pnt_no=?",
-                        yc_batch,
-                    )
-                if yx_batch:
-                    db.executemany(
-                        "UPDATE fes_yx_define SET value=?,status=?,refresh_time=? WHERE rtu_id=? AND pnt_no=?",
-                        yx_batch,
-                    )
+            def _write_fast_samples():
+                with self.server.store.connection() as db, db:
+                    db.execute("BEGIN IMMEDIATE")
+                    if yc_batch:
+                        db.executemany(
+                            "UPDATE fes_yc_define SET value=?,status=?,refresh_time=?,raw_value=?,raw_status=?,raw_time=? "
+                            "WHERE rtu_id=? AND pnt_no=?",
+                            yc_batch,
+                        )
+                    if yx_batch:
+                        db.executemany(
+                            "UPDATE fes_yx_define SET value=?,status=?,refresh_time=? WHERE rtu_id=? AND pnt_no=?",
+                            yx_batch,
+                        )
+
+            _run_sqlite_write_with_retry(_write_fast_samples)
             # 仅在 SQLite 事务提交成功后更新内存缓存，防止回滚导致测点永久滞留旧值。
             last_samples.update(sample_updates)
             return False
 
         now = time.time_ns() // 1_000_000
-        changed = False
-        known_cache = {}
-        pending_samples = {}
-        removed_samples = []
-        with closing(self._bridge_con()) as bdb, bdb, self.server.store.connection() as db, db:
-            bdb.execute("BEGIN IMMEDIATE")
-            db.execute("BEGIN IMMEDIATE")
-            rtu_row = db.execute("SELECT channel_id FROM fes_rtu_define WHERE rtu_id=?", (rtu,)).fetchone()
-            channel_id = int(rtu_row[0]) if rtu_row and rtu_row[0] is not None else int(rtu)
-            has_point_map_table = (
-                db.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='fes_channel_iec104_point_define'"
-                ).fetchone()
-                is not None
-            )
+
+        def _sync_full_definitions():
+            # 阶段 1：先分别只读读取边车库与 SCADA 库快照，在内存中计算完整变更计划，避免长时间嵌套持双库写锁
+            with closing(self._bridge_con()) as bdb_ro:
+                known_by_kind = {
+                    kind: {
+                        name: (no, active)
+                        for name, no, active in bdb_ro.execute(
+                            "SELECT source_name,pnt_no,active FROM simulator104_points WHERE rtu_id=? AND kind=?",
+                            (rtu, kind),
+                        )
+                    }
+                    for kind in points.keys()
+                }
+            with self.server.store.connection() as db_ro:
+                rtu_row = db_ro.execute("SELECT channel_id FROM fes_rtu_define WHERE rtu_id=?", (rtu,)).fetchone()
+                channel_id = int(rtu_row[0]) if rtu_row and rtu_row[0] is not None else int(rtu)
+                has_point_map_table = (
+                    db_ro.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='fes_channel_iec104_point_define'"
+                    ).fetchone()
+                    is not None
+                )
+                existing_by_kind = {
+                    kind: {
+                        no: (value, status)
+                        for no, value, status in db_ro.execute(
+                            f"SELECT pnt_no,value,status FROM fes_{kind}_define WHERE rtu_id=?",
+                            (rtu,),
+                        )
+                    }
+                    for kind in points.keys()
+                }
+
+            changed_local = False
+            known_cache_local = {}
+            pending_samples_local = {}
+            removed_samples_local = []
+            db_inserts: dict[str, list[tuple]] = {}
+            db_yc_updates: list[tuple] = []
+            db_yx_updates: list[tuple] = []
+            db_deletes: dict[str, list[tuple]] = {}
+            map_deletes: list[tuple] = []
+            bdb_inserts: list[tuple] = []
+            bdb_activates: list[tuple] = []
+            bdb_deletes: list[tuple] = []
+
             for kind, current in points.items():
                 table = f"fes_{kind}_define"
-                known = {name: (no, active) for name, no, active in bdb.execute(
-                    "SELECT source_name,pnt_no,active FROM simulator104_points WHERE rtu_id=? AND kind=?",
-                    (rtu, kind))}
-                existing = {no: (value, status) for no, value, status in db.execute(
-                    f"SELECT pnt_no,value,status FROM {table} WHERE rtu_id=?", (rtu,))}
+                known = dict(known_by_kind.get(kind, {}))
+                existing = dict(existing_by_kind.get(kind, {}))
                 number = max([0, *existing, *(entry[0] for entry in known.values())])
                 active_pnt_nos = set()
                 for name, row in current.items():
                     if name not in known:
                         number += 1
-                        db.execute(f"INSERT INTO {table} (rtu_id,pnt_no,name,value,status) VALUES (?,?,?,0,128)",
-                                   (rtu, number, name))
-                        bdb.execute("INSERT INTO simulator104_points VALUES (?,?,?,?,1)", (rtu, kind, name, number))
+                        db_inserts.setdefault(table, []).append((rtu, number, name))
+                        bdb_inserts.append((rtu, kind, name, number))
                         known[name] = (number, True)
                         existing[number] = (0, 128)
-                        changed = True
+                        changed_local = True
                     no, active = known[name]
                     active_pnt_nos.add(int(no))
                     if no not in existing:
                         # 若 SCADA 点表行被手工删除但边车仍有绑定，自动补插定义行避免永久跳过更新。
-                        db.execute(
-                            f"INSERT INTO {table} (rtu_id,pnt_no,name,value,status) VALUES (?,?,?,0,128)",
-                            (rtu, no, name),
-                        )
+                        db_inserts.setdefault(table, []).append((rtu, no, name))
                         existing[no] = (0, 128)
-                        changed = True
+                        changed_local = True
                     if not active:
-                        bdb.execute("UPDATE simulator104_points SET active=1 WHERE rtu_id=? AND kind=? AND source_name=?",
-                                    (rtu, kind, name))
-                        changed = True
+                        bdb_activates.append((rtu, kind, name))
+                        changed_local = True
                     if kind in {"yc", "yx"} and no in existing:
                         value = row.get("value") if row else None
                         valid = isinstance(value, (int, float)) and math.isfinite(value) and bool(row.get("valid", 1))
@@ -556,45 +696,87 @@ class Bridge:
                         quality = 0 if valid else 128
                         value = value if valid else previous
                         if (value, quality) != (previous, status):
-                            # Samples are independent of the version used for editing point definitions.
-                            fields = "value=?,status=?,refresh_time=?"
-                            values = [value, quality, now]
+                            # 实时采样值刷新独立于点表定义编辑版本，绝不递增 _version
                             if kind == "yc":
-                                fields += ",raw_value=?,raw_status=?,raw_time=?"
-                                values += [value, quality, now]
-                            db.execute(f"UPDATE {table} SET {fields} WHERE rtu_id=? AND pnt_no=?",
-                                       (*values, rtu, no))
-                        pending_samples[(kind, no)] = (value, quality)
+                                db_yc_updates.append((value, quality, now, value, quality, now, rtu, no))
+                            else:
+                                db_yx_updates.append((value, quality, now, rtu, no))
+                        pending_samples_local[(kind, no)] = (value, quality)
                 # 严格同步：彻底删除当前模型中已移除的旧测点（含历史 active=0 残留），保持 RTU/通道定义不变
                 for name, (no, _active) in list(known.items()):
                     if name not in current:
-                        bdb.execute(
-                            "DELETE FROM simulator104_points WHERE rtu_id=? AND kind=? AND source_name=?",
-                            (rtu, kind, name),
-                        )
+                        bdb_deletes.append((rtu, kind, name))
                         if int(no) not in active_pnt_nos:
-                            db.execute(f"DELETE FROM {table} WHERE rtu_id=? AND pnt_no=?", (rtu, no))
+                            db_deletes.setdefault(table, []).append((rtu, no))
                             if has_point_map_table:
-                                db.execute(
-                                    "DELETE FROM fes_channel_iec104_point_define WHERE channel_id=? AND kind=? AND pnt_no=?",
-                                    (channel_id, kind, no),
-                                )
-                            removed_samples.append((kind, no))
+                                map_deletes.append((channel_id, kind, no))
+                            removed_samples_local.append((kind, no))
                         known.pop(name, None)
-                        changed = True
+                        changed_local = True
                 # 清理点表内未绑定任何当前模型源名的孤立测点行，保证四遥定义与模型 100% 一致
                 for stale_no in list(existing.keys()):
                     if int(stale_no) not in active_pnt_nos:
-                        db.execute(f"DELETE FROM {table} WHERE rtu_id=? AND pnt_no=?", (rtu, stale_no))
+                        db_deletes.setdefault(table, []).append((rtu, stale_no))
                         if has_point_map_table:
-                            db.execute(
-                                "DELETE FROM fes_channel_iec104_point_define WHERE channel_id=? AND kind=? AND pnt_no=?",
-                                (channel_id, kind, stale_no),
-                            )
-                        removed_samples.append((kind, stale_no))
-                        changed = True
-                known_cache[kind] = {name: no for name, (no, _active) in known.items() if name in current}
-        # 双库事务全部提交成功后再更新内存状态缓存。
+                            map_deletes.append((channel_id, kind, stale_no))
+                        removed_samples_local.append((kind, stale_no))
+                        changed_local = True
+                known_cache_local[kind] = {name: no for name, (no, _active) in known.items() if name in current}
+
+            need_db_write = bool(db_inserts or db_yc_updates or db_yx_updates or db_deletes or map_deletes)
+            need_bdb_write = bool(bdb_inserts or bdb_activates or bdb_deletes)
+
+            # 阶段 2：按需执行极短 BEGIN IMMEDIATE 写事务；无边车变更时完全不锁 bridge.db
+            if need_db_write:
+                with self.server.store.connection() as db, db:
+                    db.execute("BEGIN IMMEDIATE")
+                    for table, rows_ins in db_inserts.items():
+                        db.executemany(
+                            f"INSERT OR IGNORE INTO {table} (rtu_id,pnt_no,name,value,status) VALUES (?,?,?,0,128)",
+                            rows_ins,
+                        )
+                    if db_yc_updates:
+                        db.executemany(
+                            "UPDATE fes_yc_define SET value=?,status=?,refresh_time=?,raw_value=?,raw_status=?,raw_time=? "
+                            "WHERE rtu_id=? AND pnt_no=?",
+                            db_yc_updates,
+                        )
+                    if db_yx_updates:
+                        db.executemany(
+                            "UPDATE fes_yx_define SET value=?,status=?,refresh_time=? WHERE rtu_id=? AND pnt_no=?",
+                            db_yx_updates,
+                        )
+                    for table, rows_del in db_deletes.items():
+                        db.executemany(f"DELETE FROM {table} WHERE rtu_id=? AND pnt_no=?", rows_del)
+                    if map_deletes:
+                        db.executemany(
+                            "DELETE FROM fes_channel_iec104_point_define WHERE channel_id=? AND kind=? AND pnt_no=?",
+                            map_deletes,
+                        )
+
+            if need_bdb_write:
+                with closing(self._bridge_con()) as bdb, bdb:
+                    bdb.execute("BEGIN IMMEDIATE")
+                    if bdb_deletes:
+                        bdb.executemany(
+                            "DELETE FROM simulator104_points WHERE rtu_id=? AND kind=? AND source_name=?",
+                            bdb_deletes,
+                        )
+                    if bdb_inserts:
+                        bdb.executemany(
+                            "INSERT OR REPLACE INTO simulator104_points VALUES (?,?,?,?,1)",
+                            bdb_inserts,
+                        )
+                    if bdb_activates:
+                        bdb.executemany(
+                            "UPDATE simulator104_points SET active=1 WHERE rtu_id=? AND kind=? AND source_name=?",
+                            bdb_activates,
+                        )
+
+            return changed_local, known_cache_local, pending_samples_local, removed_samples_local
+
+        changed, known_cache, pending_samples, removed_samples = _run_sqlite_write_with_retry(_sync_full_definitions)
+        # 写事务全部提交成功后再更新内存状态缓存。
         last_samples = self._last_samples.setdefault(rtu, {})
         last_samples.update(pending_samples)
         for sample_key in removed_samples:
@@ -668,29 +850,41 @@ class Bridge:
             rtu = self._model_rtu_cache.pop(name, None)
             self._delta_sync_state.pop(name, None)
             self.last_errors.pop(name, None)
-        with closing(self._bridge_con()) as bdb, bdb:
-            if rtu is None:
-                row = bdb.execute(
-                    "SELECT rtu_id FROM simulator104_models WHERE model=?",
-                    (name,),
-                ).fetchone()
-                if row is not None:
-                    rtu = int(row[0])
-            if rtu is None:
-                return False
-            bdb.execute("DELETE FROM simulator104_points WHERE rtu_id=?", (rtu,))
-            bdb.execute("DELETE FROM simulator104_models WHERE rtu_id=?", (rtu,))
+        def _delete_bridge_binding():
+            with closing(self._bridge_con()) as bdb, bdb:
+                bdb.execute("BEGIN IMMEDIATE")
+                resolved_rtu = rtu
+                if resolved_rtu is None:
+                    row = bdb.execute(
+                        "SELECT rtu_id FROM simulator104_models WHERE model=?",
+                        (name,),
+                    ).fetchone()
+                    if row is not None:
+                        resolved_rtu = int(row[0])
+                if resolved_rtu is None:
+                    return None
+                bdb.execute("DELETE FROM simulator104_points WHERE rtu_id=?", (resolved_rtu,))
+                bdb.execute("DELETE FROM simulator104_models WHERE rtu_id=?", (resolved_rtu,))
+                return resolved_rtu
+
+        rtu = _run_sqlite_write_with_retry(_delete_bridge_binding)
+        if rtu is None:
+            return False
         now = time.time_ns() // 1_000_000
         try:
-            with self.server.store.connection() as db, db:
-                db.execute(
-                    "UPDATE fes_yc_define SET status=128,raw_status=128,refresh_time=? WHERE rtu_id=?",
-                    (now, rtu),
-                )
-                db.execute(
-                    "UPDATE fes_yx_define SET status=128,refresh_time=? WHERE rtu_id=?",
-                    (now, rtu),
-                )
+            def _mark_scada_invalid():
+                with self.server.store.connection() as db, db:
+                    db.execute("BEGIN IMMEDIATE")
+                    db.execute(
+                        "UPDATE fes_yc_define SET status=128,raw_status=128,refresh_time=? WHERE rtu_id=?",
+                        (now, rtu),
+                    )
+                    db.execute(
+                        "UPDATE fes_yx_define SET status=128,refresh_time=? WHERE rtu_id=?",
+                        (now, rtu),
+                    )
+
+            _run_sqlite_write_with_retry(_mark_scada_invalid)
         except Exception as exc:
             LOG.warning("清理模型 %s (RTU%s) SCADA 测点质量位失败: %s", name, rtu, exc)
         with self.lock:
@@ -771,23 +965,28 @@ class Bridge:
                     if pts:
                         offline_points[(rtu, kind)] = pts
         now = time.time_ns() // 1_000_000
-        with self.server.store.connection() as db, db:
-            for rtu in offline:
-                for kind in ("yc", "yx"):
-                    pts = offline_points.get((rtu, kind))
-                    if not pts:
-                        continue
-                    raw_status = ",raw_status=128" if kind == "yc" else ""
-                    # 按 500 点分批执行，避免大站测点数超过 SQLITE_MAX_VARIABLE_NUMBER 报错
-                    chunk_size = 500
-                    for offset in range(0, len(pts), chunk_size):
-                        batch = pts[offset : offset + chunk_size]
-                        placeholders = ",".join("?" for _ in batch)
-                        db.execute(
-                            f"UPDATE fes_{kind}_define SET status=128{raw_status},refresh_time=? "
-                            f"WHERE rtu_id=? AND status IS NOT 128 AND pnt_no IN ({placeholders})",
-                            (now, rtu, *batch),
-                        )
+
+        def _mark_offline_batch():
+            with self.server.store.connection() as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                for rtu in offline:
+                    for kind in ("yc", "yx"):
+                        pts = offline_points.get((rtu, kind))
+                        if not pts:
+                            continue
+                        raw_status = ",raw_status=128" if kind == "yc" else ""
+                        # 按 500 点分批执行，避免大站测点数超过 SQLITE_MAX_VARIABLE_NUMBER 报错
+                        chunk_size = 500
+                        for offset in range(0, len(pts), chunk_size):
+                            batch = pts[offset : offset + chunk_size]
+                            placeholders = ",".join("?" for _ in batch)
+                            db.execute(
+                                f"UPDATE fes_{kind}_define SET status=128{raw_status},refresh_time=? "
+                                f"WHERE rtu_id=? AND status IS NOT 128 AND pnt_no IN ({placeholders})",
+                                (now, rtu, *batch),
+                            )
+
+        _run_sqlite_write_with_retry(_mark_offline_batch)
         for rtu in offline:
             self._last_samples.pop(rtu, None)
             self._point_def_cache.pop(rtu, None)
@@ -879,13 +1078,18 @@ class Bridge:
         if kind not in {"yk", "yt"}:
             raise ValueError("仅支持切换遥控(yk)或遥调(yt)测点的禁操状态")
         flag = 1 if disabled else 0
-        with self.server.store.connection() as db, db:
-            cur = db.execute(
-                f"UPDATE fes_{kind}_define SET man_disable=? WHERE rtu_id=? AND pnt_no=?",
-                (flag, int(rtu), int(pnt_no)),
-            )
-            if cur.rowcount == 0:
-                raise ValueError(f"未找到测点 RTU {rtu} {kind.upper()}/{pnt_no}")
+
+        def _update_disabled():
+            with self.server.store.connection() as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                cur = db.execute(
+                    f"UPDATE fes_{kind}_define SET man_disable=? WHERE rtu_id=? AND pnt_no=?",
+                    (flag, int(rtu), int(pnt_no)),
+                )
+                if cur.rowcount == 0:
+                    raise ValueError(f"未找到测点 RTU {rtu} {kind.upper()}/{pnt_no}")
+
+        _run_sqlite_write_with_retry(_update_disabled)
         return {"rtu_id": int(rtu), "kind": kind, "pnt_no": int(pnt_no), "disabled": bool(flag)}
 
     def list_control_points(self, rtu, kind):
@@ -2207,14 +2411,18 @@ class EmbeddedScada104Host:
                 if col in updated_cfg:
                     db_updates[col] = updated_cfg[col]
             if db_updates:
-                with self.store.connection() as con, con:
-                    row = con.execute("SELECT channel_id FROM fes_rtu_define WHERE rtu_id=?", (rid,)).fetchone()
-                    if row is not None and row[0] is not None:
-                        set_sql = ", ".join(f"{col}=?" for col in db_updates)
-                        con.execute(
-                            f"UPDATE fes_channel_iec104_define SET {set_sql} WHERE channel_id=?",
-                            (*db_updates.values(), int(row[0])),
-                        )
+                def _persist_channel_cfg():
+                    with self.store.connection() as con, con:
+                        con.execute("BEGIN IMMEDIATE")
+                        row = con.execute("SELECT channel_id FROM fes_rtu_define WHERE rtu_id=?", (rid,)).fetchone()
+                        if row is not None and row[0] is not None:
+                            set_sql = ", ".join(f"{col}=?" for col in db_updates)
+                            con.execute(
+                                f"UPDATE fes_channel_iec104_define SET {set_sql} WHERE channel_id=?",
+                                (*db_updates.values(), int(row[0])),
+                            )
+
+                _run_sqlite_write_with_retry(_persist_channel_cfg)
 
             restarted = False
             if was_running and apply_restart:
@@ -2252,16 +2460,20 @@ class EmbeddedScada104Host:
             updates["packet_recording"] = 1 if bool(int(values["packet_recording"])) else 0
         if not updates:
             raise ValueError("未提供可更新的 RTU 定义字段")
-        with self.store.connection() as con, con:
-            set_sql = ", ".join(f"{col}=?" for col in updates)
-            cur = con.execute(
-                f"UPDATE fes_rtu_define SET {set_sql} WHERE rtu_id=?",
-                (*updates.values(), rid),
-            )
-            if cur.rowcount == 0:
-                raise ValueError(f"未找到 RTU {rid} 定义")
-            con.row_factory = sqlite3.Row
-            row = con.execute("SELECT * FROM fes_rtu_define WHERE rtu_id=?", (rid,)).fetchone()
+        def _update_rtu_def():
+            with self.store.connection() as con, con:
+                con.execute("BEGIN IMMEDIATE")
+                set_sql = ", ".join(f"{col}=?" for col in updates)
+                cur = con.execute(
+                    f"UPDATE fes_rtu_define SET {set_sql} WHERE rtu_id=?",
+                    (*updates.values(), rid),
+                )
+                if cur.rowcount == 0:
+                    raise ValueError(f"未找到 RTU {rid} 定义")
+                con.row_factory = sqlite3.Row
+                return con.execute("SELECT * FROM fes_rtu_define WHERE rtu_id=?", (rid,)).fetchone()
+
+        row = _run_sqlite_write_with_retry(_update_rtu_def)
         return dict(row) if row else {"rtu_id": rid, **updates}
 
     def update_channel_definition(self, channel_id: int, values: dict, *, apply_restart: bool = True) -> dict:
@@ -2300,17 +2512,22 @@ class EmbeddedScada104Host:
         if not updates:
             raise ValueError("未提供可更新的 IEC104 通道定义字段")
 
-        with self.store.connection() as con, con:
-            set_sql = ", ".join(f"{col}=?" for col in updates)
-            cur = con.execute(
-                f"UPDATE fes_channel_iec104_define SET {set_sql} WHERE channel_id=?",
-                (*updates.values(), cid),
-            )
-            if cur.rowcount == 0:
-                raise ValueError(f"未找到通道 {cid} 的 IEC104 定义")
-            con.row_factory = sqlite3.Row
-            ch_row = con.execute("SELECT * FROM fes_channel_iec104_define WHERE channel_id=?", (cid,)).fetchone()
-            rtu_row = con.execute("SELECT rtu_id FROM fes_rtu_define WHERE channel_id=?", (cid,)).fetchone()
+        def _update_channel_def():
+            with self.store.connection() as con, con:
+                con.execute("BEGIN IMMEDIATE")
+                set_sql = ", ".join(f"{col}=?" for col in updates)
+                cur = con.execute(
+                    f"UPDATE fes_channel_iec104_define SET {set_sql} WHERE channel_id=?",
+                    (*updates.values(), cid),
+                )
+                if cur.rowcount == 0:
+                    raise ValueError(f"未找到通道 {cid} 的 IEC104 定义")
+                con.row_factory = sqlite3.Row
+                ch_r = con.execute("SELECT * FROM fes_channel_iec104_define WHERE channel_id=?", (cid,)).fetchone()
+                rtu_r = con.execute("SELECT rtu_id FROM fes_rtu_define WHERE channel_id=?", (cid,)).fetchone()
+                return ch_r, rtu_r
+
+        ch_row, rtu_row = _run_sqlite_write_with_retry(_update_channel_def)
 
         restarted = False
         if rtu_row is not None and rtu_row["rtu_id"] is not None:

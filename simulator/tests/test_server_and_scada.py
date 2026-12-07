@@ -714,6 +714,93 @@ class ServerAndScadaTests(unittest.TestCase):
             self.assertEqual(ov_unbound["rtus"], [])
             self.assertEqual(ov_unbound["channels"], [])
 
+    def test_scada104_sqlite_write_retry_and_begin_immediate_without_version_bump(self):
+        """验证 scada104 写路径在瞬时 SQLITE_BUSY 锁冲突下可自动退避重试，且采样刷新绝不递增 _version。"""
+        attempts = [0]
+
+        def _flaky():
+            attempts[0] += 1
+            if attempts[0] < 3:
+                raise sqlite3.OperationalError("database is locked")
+            return "ok"
+
+        self.assertEqual(scada104._run_sqlite_write_with_retry(_flaky, max_attempts=5, base_delay=0.005), "ok")
+        self.assertEqual(attempts[0], 3)
+
+        # 非锁错误（如语法错误）不得静默重试
+        non_busy_calls = [0]
+
+        def _syntax_err():
+            non_busy_calls[0] += 1
+            raise sqlite3.OperationalError("no such table: missing_tbl")
+
+        with self.assertRaises(sqlite3.OperationalError):
+            scada104._run_sqlite_write_with_retry(_syntax_err, max_attempts=5, base_delay=0.005)
+        self.assertEqual(non_busy_calls[0], 1)
+
+        with tempfile.TemporaryDirectory() as td:
+            db_path = Path(td) / "scdfe_s.db"
+            fake_srv = _FakeScadaServer(db_path)
+            # 模拟真实 SCADA 表包含 _version 列，验证实时采样更新绝不递增 _version
+            with fake_srv.store.connection() as db, db:
+                db.execute("ALTER TABLE fes_yc_define ADD COLUMN _version INTEGER NOT NULL DEFAULT 7")
+                db.execute("ALTER TABLE fes_yx_define ADD COLUMN _version INTEGER NOT NULL DEFAULT 9")
+            bridge = scada104.Bridge(
+                fake_srv,
+                "http://127.0.0.1:18710",
+                first_port=2405,
+                interval=0.5,
+            )
+            with patch.object(scada104, "port_available", return_value=True):
+                rtu = bridge.channel("RetryModel")
+            points = {
+                "yc": {"ACLoad.r.p": {"value": 42.5, "valid": 1}},
+                "yx": {"DCBreak.r.status": {"value": 1, "valid": 1}},
+                "yk": {"DCBreak.r.cmd": None},
+                "yt": {"ACLoad.r.p_set": None},
+            }
+            # 首次全量同步（慢速路径）
+            self.assertTrue(bridge.sync_points(rtu, points))
+            # 二次采样值刷新（快速路径），模拟外部连接短时持有 BEGIN IMMEDIATE 写锁后释放
+            points["yc"]["ACLoad.r.p"]["value"] = 88.25
+            points["yx"]["DCBreak.r.status"]["value"] = 0
+
+            lock_ready = threading.Event()
+
+            def _hold_brief_lock():
+                con = sqlite3.connect(db_path, timeout=5)
+                try:
+                    con.execute("BEGIN IMMEDIATE")
+                    lock_ready.set()
+                    time.sleep(0.12)
+                    con.rollback()
+                finally:
+                    con.close()
+
+            locker = threading.Thread(target=_hold_brief_lock, daemon=True)
+            locker.start()
+            self.assertTrue(lock_ready.wait(timeout=2.0))
+            self.assertFalse(bridge.sync_points(rtu, points))
+            locker.join(timeout=2.0)
+
+            with fake_srv.store.connection() as db:
+                yc_row = db.execute(
+                    "SELECT value, status, _version FROM fes_yc_define WHERE rtu_id=? AND name='ACLoad.r.p'",
+                    (rtu,),
+                ).fetchone()
+                yx_row = db.execute(
+                    "SELECT value, status, _version FROM fes_yx_define WHERE rtu_id=? AND name='DCBreak.r.status'",
+                    (rtu,),
+                ).fetchone()
+            self.assertEqual(yc_row, (88.25, 0, 7))
+            self.assertEqual(yx_row, (0.0, 0, 9))
+
+            # 验证 set_point_disabled / invalidate_offline / remove_model 在 BEGIN IMMEDIATE 下正常工作
+            res_dis = bridge.set_point_disabled(rtu, "yk", 1, True)
+            self.assertTrue(res_dis["disabled"])
+            bridge.invalidate_offline(set())
+            self.assertTrue(bridge.remove_model("RetryModel"))
+
 
 if __name__ == "__main__":
     unittest.main()
