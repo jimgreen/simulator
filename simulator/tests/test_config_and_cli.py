@@ -244,6 +244,51 @@ class EntrypointCliOverrideTests(unittest.TestCase):
                 else:
                     os.environ[k] = v
 
+    def test_web_daemon_integration_and_stdio_mcp_guard(self) -> None:
+        """验证 simulator / trainee / mcp_server / scada104 后台脱离接入，且 stdio MCP 绝不转后台。"""
+        import importlib.util
+        from unittest.mock import MagicMock, patch
+        import mcp_server.run as mcp_run
+
+        # 1. mcp_server --transport stdio 绝不调用 _maybe_daemonize
+        fake_mcp = MagicMock()
+        with patch.object(mcp_run, "_maybe_daemonize") as mock_d, patch.object(
+            mcp_run, "_load_create_mcp_server", return_value=lambda *a, **kw: fake_mcp
+        ):
+            mcp_run.main(["--transport", "stdio", "--daemon"])
+            mock_d.assert_not_called()
+            fake_mcp.run.assert_called_once_with(transport="stdio")
+
+        # 2. mcp_server --transport streamable-http 允许转后台
+        with patch.object(mcp_run, "_maybe_daemonize", return_value=(True, [])) as mock_d:
+            mcp_run.main(["--transport", "streamable-http", "--daemon"])
+            mock_d.assert_called_once()
+
+        # 3. simulator/run.py 与 trainee/run.py 支持 --daemon / --foreground 透传至 _maybe_daemonize
+        saved_cwd = os.getcwd()
+        saved_sys_path = list(sys.path)
+        try:
+            for rel in (SIMULATOR_ROOT / "run.py", TRAINEE_ROOT / "run.py"):
+                spec = importlib.util.spec_from_file_location(f"_test_{rel.parent.name}_run", rel)
+                assert spec is not None and spec.loader is not None
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                with patch.dict(os.environ, os.environ.copy(), clear=True), patch.object(
+                    mod, "_maybe_daemonize", return_value=(True, [])
+                ) as mock_d:
+                    rc = mod.main(["--daemon"])
+                    self.assertEqual(rc, 0)
+                    mock_d.assert_called_once()
+        finally:
+            os.chdir(saved_cwd)
+            sys.path[:] = saved_sys_path
+
+        # 4. simulator_cluster 子进程拉起设置 stdin=DEVNULL 与 CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
+        cluster_src = (SIMULATOR_ROOT / "simu" / "simulator_cluster.py").read_text(encoding="utf-8")
+        self.assertIn('"stdin": subprocess.DEVNULL', cluster_src)
+        self.assertIn("CREATE_NEW_PROCESS_GROUP", cluster_src)
+        self.assertIn("CREATE_NO_WINDOW", cluster_src)
+
 
 if __name__ == "__main__":
     unittest.main()

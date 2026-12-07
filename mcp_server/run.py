@@ -115,6 +115,44 @@ def build_streamable_http_app(
     return asgi_wrapper
 
 
+def _maybe_daemonize(
+    service_name: str,
+    *,
+    script: Path,
+    argv: list[str],
+    cwd: Path,
+    log_dir: Path,
+    url_hint: str = "",
+) -> tuple[bool, list[str]]:
+    """优先调用上级公共 web_daemon.py，缺失时平滑回退到前台运行。"""
+    import importlib.util
+
+    for candidate in (REPO_ROOT.parent / "web_daemon.py", REPO_ROOT / "web_daemon.py"):
+        if candidate.is_file():
+            mod_key = "_codex_web_daemon"
+            mod = sys.modules.get(mod_key)
+            cached = getattr(mod, "__file__", None) if mod is not None else None
+            if mod is None or not cached or Path(cached).resolve() != candidate.resolve():
+                spec = importlib.util.spec_from_file_location(mod_key, candidate)
+                if spec is not None and spec.loader is not None:
+                    loaded = importlib.util.module_from_spec(spec)
+                    sys.modules[mod_key] = loaded
+                    spec.loader.exec_module(loaded)
+                    mod = loaded
+            fn = getattr(mod, "maybe_daemonize", None)
+            if callable(fn):
+                return fn(
+                    service_name,
+                    script=script,
+                    argv=argv,
+                    cwd=cwd,
+                    log_dir=log_dir,
+                    url_hint=url_hint,
+                )
+    cleaned = [tok for tok in argv if tok not in {"--daemon", "--background", "--foreground"}]
+    return False, cleaned
+
+
 def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     mcp_defaults = _app_config.SERVICES.get("mcp", {})
     default_host = _app_config.get_host()
@@ -168,13 +206,27 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         action="store_true",
         help="Streamable HTTP 返回纯 application/json 响应而非 SSE 事件流",
     )
+    parser.add_argument(
+        "--daemon",
+        "--background",
+        dest="daemon",
+        action="store_true",
+        help="仅 HTTP/SSE 网络传输模式有效：强制转入后台脱离终端运行",
+    )
+    parser.add_argument(
+        "--foreground",
+        dest="foreground",
+        action="store_true",
+        help="强制留在前台运行（便于控制台调试）",
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: Optional[list[str]] = None) -> None:
     if sys.version_info < (3, 11):
         raise SystemExit("Python 3.11 or newer is required.")
-    args = parse_args(argv)
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    args = parse_args(raw_argv)
     eff = _app_config.apply_workspace_scene_args(args)
     host = (
         str(args.host).strip()
@@ -196,6 +248,20 @@ def main(argv: Optional[list[str]] = None) -> None:
             or str(_app_config.SERVICES.get("mcp", {}).get("path") or "/mcp")
         )
     )
+    # 仅 HTTP/SSE 网络传输模式允许转后台，stdio 模式严禁脱离控制台
+    if args.transport != "stdio":
+        primary = "/" + str(path or "/mcp").strip("/")
+        url_hint = f"http://{host}:{port}{primary}" if port else f"http://{host}{primary}"
+        daemonized, _ = _maybe_daemonize(
+            "simulator_mcp",
+            script=Path(__file__).resolve(),
+            argv=raw_argv,
+            cwd=REPO_ROOT,
+            log_dir=REPO_ROOT / "log",
+            url_hint=url_hint,
+        )
+        if daemonized:
+            return
     simulator_url = (
         str(args.simulator_url).strip()
         if (args.simulator_url is not None and str(args.simulator_url).strip())

@@ -10,6 +10,49 @@ import sys
 
 ROOT = Path(__file__).resolve().parent
 ROLE = "trainee"
+_DAEMON_FLAGS = frozenset({"--daemon", "--background", "--foreground"})
+
+
+def _maybe_daemonize(
+    service_name: str,
+    *,
+    script: Path,
+    argv: list[str],
+    cwd: Path,
+    log_dir: Path,
+    url_hint: str = "",
+) -> tuple[bool, list[str]]:
+    """优先调用上级公共 web_daemon.py，独立部署缺失时平滑回退到前台运行。"""
+    import importlib.util
+
+    candidates = []
+    if len(ROOT.parents) > 1:
+        candidates.append(ROOT.parents[1] / "web_daemon.py")
+    candidates.extend([ROOT.parent / "web_daemon.py", ROOT / "web_daemon.py"])
+    for candidate in candidates:
+        if candidate.is_file():
+            mod_key = "_codex_web_daemon"
+            mod = sys.modules.get(mod_key)
+            cached = getattr(mod, "__file__", None) if mod is not None else None
+            if mod is None or not cached or Path(cached).resolve() != candidate.resolve():
+                spec = importlib.util.spec_from_file_location(mod_key, candidate)
+                if spec is not None and spec.loader is not None:
+                    loaded = importlib.util.module_from_spec(spec)
+                    sys.modules[mod_key] = loaded
+                    spec.loader.exec_module(loaded)
+                    mod = loaded
+            fn = getattr(mod, "maybe_daemonize", None)
+            if callable(fn):
+                return fn(
+                    service_name,
+                    script=script,
+                    argv=argv,
+                    cwd=cwd,
+                    log_dir=log_dir,
+                    url_hint=url_hint,
+                )
+    cleaned = [tok for tok in argv if tok not in _DAEMON_FLAGS]
+    return False, cleaned
 
 
 def _resolve_shared_root() -> Path:
@@ -23,7 +66,9 @@ def _resolve_shared_root() -> Path:
 
 
 def main(argv=None):
-    args = list(sys.argv[1:] if argv is None else argv)
+    caller_cwd = Path.cwd().resolve()
+    raw_args = list(sys.argv[1:] if argv is None else argv)
+    args = [tok for tok in raw_args if tok not in _DAEMON_FLAGS]
     if any(arg == "--role" or arg.startswith("--role=") for arg in args):
         raise SystemExit(f"This launcher runs the {ROLE} role.")
     if sys.version_info < (3, 11):
@@ -119,6 +164,18 @@ def main(argv=None):
         return 0
     log_dir = ROOT / "log"
     log_dir.mkdir(exist_ok=True)
+    if not any(flag in forward_args for flag in ("-h", "--help", "--version")):
+        effective = parse_args(defaults + forward_args)
+        daemonized, _ = _maybe_daemonize(
+            ROLE,
+            script=Path(__file__).resolve(),
+            argv=raw_args,
+            cwd=caller_cwd,
+            log_dir=log_dir,
+            url_hint=f"http://{effective.host}:{effective.port}/",
+        )
+        if daemonized:
+            return 0
     from shared.simu.runtime_log import configure_runtime_logger
     configure_runtime_logger(log_dir, module="trainee", env_prefix="SIMULATOR")
     handler = RotatingFileHandler(

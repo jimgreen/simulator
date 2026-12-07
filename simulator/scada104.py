@@ -1422,7 +1422,51 @@ class Bridge:
                 self.last_errors[name] = str(exc)
 
 
+def _maybe_daemonize(
+    service_name: str,
+    *,
+    script: Path,
+    argv: list[str],
+    cwd: Path,
+    log_dir: Path,
+    url_hint: str = "",
+) -> tuple[bool, list[str]]:
+    """优先调用上级公共 web_daemon.py，缺失时平滑回退到前台运行。"""
+    import importlib.util
+
+    candidates = []
+    if len(APP_ROOT.parents) > 1:
+        candidates.append(APP_ROOT.parents[1] / "web_daemon.py")
+    candidates.extend([APP_ROOT.parent / "web_daemon.py", APP_ROOT / "web_daemon.py"])
+    for candidate in candidates:
+        if candidate.is_file():
+            mod_key = "_codex_web_daemon"
+            mod = sys.modules.get(mod_key)
+            cached = getattr(mod, "__file__", None) if mod is not None else None
+            if mod is None or not cached or Path(cached).resolve() != candidate.resolve():
+                spec = importlib.util.spec_from_file_location(mod_key, candidate)
+                if spec is not None and spec.loader is not None:
+                    loaded = importlib.util.module_from_spec(spec)
+                    sys.modules[mod_key] = loaded
+                    spec.loader.exec_module(loaded)
+                    mod = loaded
+            fn = getattr(mod, "maybe_daemonize", None)
+            if callable(fn):
+                return fn(
+                    service_name,
+                    script=script,
+                    argv=argv,
+                    cwd=cwd,
+                    log_dir=log_dir,
+                    url_hint=url_hint,
+                )
+    cleaned = [tok for tok in argv if tok not in {"--daemon", "--background", "--foreground"}]
+    return False, cleaned
+
+
 def main(argv=None):
+    caller_cwd = Path.cwd().resolve()
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
     startup_file = APP_ROOT / "startup.json"
     settings = json.loads(startup_file.read_text(encoding="utf-8")) if startup_file.is_file() else {}
     parser = argparse.ArgumentParser(description=__doc__)
@@ -1454,7 +1498,9 @@ def main(argv=None):
         help="IEC104 起始监听端口（未指定时默认读取 config.PORTS['scada104_iec104']）",
     )
     parser.add_argument("--interval", type=float, default=0.5)
-    args = parser.parse_args(argv)
+    parser.add_argument("--daemon", "--background", dest="daemon", action="store_true", help="强制转入后台脱离终端运行（关闭窗口不退出）")
+    parser.add_argument("--foreground", dest="foreground", action="store_true", help="强制留在前台运行（便于控制台调试）")
+    args = parser.parse_args(raw_argv)
     _CONFIG.apply_workspace_scene_args(args)
     raw_host = args.host if (args.host is not None and str(args.host).strip()) else settings.get("host")
     web_host = str(raw_host).strip() if (raw_host is not None and str(raw_host).strip()) else _CONFIG.get_host()
@@ -1497,6 +1543,17 @@ def main(argv=None):
     scada_root = args.scada_root.resolve()
     if not scada_root.is_dir():
         parser.error(f"SCADA 目录不存在: {scada_root}，请通过 --scada-root 或环境变量 SCADA_ROOT 指定")
+    url_hint = f"http://{web_host}:{web_port}/" if web_port else f"http://{web_host}/"
+    daemonized, _ = _maybe_daemonize(
+        "simulator_scada104",
+        script=Path(__file__).resolve(),
+        argv=raw_argv,
+        cwd=caller_cwd,
+        log_dir=APP_ROOT / "log",
+        url_hint=url_hint,
+    )
+    if daemonized:
+        return
     sys.path.insert(0, str(scada_root))
     from scdfe_s.web.iec104_service import IEC104Service, IEC104ServiceError
     from scdfe_s.web.server import ApiError, ScadaHandler, ScadaHTTPServer

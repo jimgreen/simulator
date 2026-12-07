@@ -1,7 +1,8 @@
-param(
+﻿param(
     [string]$Python = 'python',
     [string]$Workspace = '',
-    [string]$Scene = ''
+    [string]$Scene = '',
+    [switch]$Foreground
 )
 $ErrorActionPreference = 'Stop'
 $pythonExe = (Get-Command $Python -ErrorAction Stop).Source
@@ -13,6 +14,9 @@ if ($LASTEXITCODE -ne 0) { throw ('Install dependencies: "' + $pythonExe + '" -m
 $settings = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'startup.json') -Raw | ConvertFrom-Json
 $webHost = if ($settings.host -eq '0.0.0.0') { '127.0.0.1' } else { $settings.host }
 $url = 'http://' + $webHost + ':' + $settings.port
+$logDir = Join-Path $PSScriptRoot 'log'
+New-Item -ItemType Directory -Path $logDir -Force | Out-Null
+$pidFile = Join-Path $logDir 'simulator.pid'
 $listener = @(Get-NetTCPConnection -LocalPort $settings.port -State Listen -ErrorAction SilentlyContinue)
 if ($listener.Count) {
     $existing = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $listener[0].OwningProcess)
@@ -21,15 +25,22 @@ if ($listener.Count) {
     }
     $health = Invoke-RestMethod ($url + '/api/health') -TimeoutSec 35
     if (-not $health.ok) { throw 'Service health check failed.' }
+    Set-Content -LiteralPath $pidFile -Value "$($existing.ProcessId)" -Encoding Ascii
     [pscustomobject]@{Role='simulator';URL=$url;ProcessId=$existing.ProcessId;State='already running'}
     return
 }
-$logDir = Join-Path $PSScriptRoot 'log'
-New-Item -ItemType Directory -Path $logDir -Force | Out-Null
+if ($Foreground) {
+    $fgArgs = @('-X', 'utf8', '-u', $launcher, '--foreground')
+    if ($Workspace) { $fgArgs += @('--workspace', $Workspace) }
+    if ($Scene) { $fgArgs += @('--scene', $Scene) }
+    Write-Host "正在前台启动 simulator 控制台: $url (Ctrl+C 停止)"
+    & $pythonExe @fgArgs
+    exit $LASTEXITCODE
+}
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
 $stdout = Join-Path $logDir ('launcher-' + $stamp + '.log')
 $stderr = Join-Path $logDir ('launcher-' + $stamp + '.err.log')
-$argList = @('-X','utf8','-u',('"' + $launcher + '"'))
+$argList = @('-X','utf8','-u',('"' + $launcher + '"'),'--foreground')
 if ($Workspace) { $argList += @('--workspace', ('"' + $Workspace + '"')) }
 if ($Scene) { $argList += @('--scene', ('"' + $Scene + '"')) }
 $process = Start-Process -FilePath $pythonExe -ArgumentList $argList -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
@@ -49,4 +60,5 @@ try {
     if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }
     throw
 }
+Set-Content -LiteralPath $pidFile -Value "$($process.Id)" -Encoding Ascii
 [pscustomobject]@{Role='simulator';URL=$url;ProcessId=$process.Id;State='started'}
