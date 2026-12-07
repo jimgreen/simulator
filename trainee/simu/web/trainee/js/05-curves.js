@@ -792,41 +792,22 @@ function drawCurveDisplayCursor(ctx, canvas, plot, metas, seriesByKey, snapshot 
     ctx.stroke();
   });
 
-  ctx.font = "12px Microsoft YaHei, Arial";
   const tr = (text) => (typeof translatePhrase === "function" ? translatePhrase(text) : text);
-  const lines = [
-    `${tr("时刻")}: ${timeLabel}`,
-    `${tr("点号")}: ${index + 1}`,
-    ...tooltipMetas.map((meta) => `${meta.label}: ${formatNumber(seriesByKey.get(meta.key)?.[index])} ${meta.unit}`),
-    metas.length > tooltipMetas.length ? tr(`另有 ${metas.length - tooltipMetas.length} 条曲线`) : "",
+  const rows = [
+    { kind: "title", text: `${tr("时刻")}: ${timeLabel}` },
+    { kind: "meta", text: `${tr("点号")}: ${index + 1}` },
+    ...tooltipMetas.map((meta) => ({
+      kind: "series",
+      color: meta.color,
+      label: String(meta.label ?? ""),
+      value: `${formatNumber(seriesByKey.get(meta.key)?.[index])}${meta.unit ? ` ${meta.unit}` : ""}`,
+    })),
+    metas.length > tooltipMetas.length ? { kind: "meta", text: tr(`另有 ${metas.length - tooltipMetas.length} 条曲线`) } : null,
   ].filter(Boolean);
-  const tooltipWidth = Math.max(158, ...lines.map((line) => ctx.measureText(line).width + 24));
-  const tooltipHeight = 14 + lines.length * 18;
-  let tooltipX = x + 14;
-  let tooltipY = y + 14;
-  if (tooltipX + tooltipWidth > right - 6) tooltipX = x - tooltipWidth - 14;
-  if (tooltipY + tooltipHeight > bottom - 6) tooltipY = y - tooltipHeight - 14;
-  tooltipX = clamp(tooltipX, left + 6, right - tooltipWidth - 6);
-  tooltipY = clamp(tooltipY, top + 6, bottom - tooltipHeight - 6);
-  ctx.fillStyle = palette.tooltipBg;
-  ctx.strokeStyle = palette.tooltipBorder;
-  const r = 8;
-  ctx.beginPath();
-  ctx.moveTo(tooltipX + r, tooltipY);
-  ctx.lineTo(tooltipX + tooltipWidth - r, tooltipY);
-  ctx.quadraticCurveTo(tooltipX + tooltipWidth, tooltipY, tooltipX + tooltipWidth, tooltipY + r);
-  ctx.lineTo(tooltipX + tooltipWidth, tooltipY + tooltipHeight - r);
-  ctx.quadraticCurveTo(tooltipX + tooltipWidth, tooltipY + tooltipHeight, tooltipX + tooltipWidth - r, tooltipY + tooltipHeight);
-  ctx.lineTo(tooltipX + r, tooltipY + tooltipHeight);
-  ctx.quadraticCurveTo(tooltipX, tooltipY + tooltipHeight, tooltipX, tooltipY + tooltipHeight - r);
-  ctx.lineTo(tooltipX, tooltipY + r);
-  ctx.quadraticCurveTo(tooltipX, tooltipY, tooltipX + r, tooltipY);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-  lines.forEach((line, lineIndex) => {
-    ctx.fillStyle = lineIndex < 2 ? palette.tooltipTitle : palette.tooltipText;
-    ctx.fillText(line, tooltipX + 10, tooltipY + 18 + lineIndex * 18);
+
+  drawAdaptiveChartTooltipCard(ctx, { left, right, top, bottom }, { x, y }, rows, {
+    ratio: 1,
+    palette,
   });
   ctx.restore();
 }

@@ -782,6 +782,158 @@ function chartCursorSnapshot(seriesData, selectedKey, cursorX) {
   return samples.length ? { anchorPoint, samples } : null;
 }
 
+/** 按当前 Canvas 字体将超宽文本截断并追加省略号 */
+function truncateCanvasText(ctx, text, maxWidth) {
+  const str = String(text ?? "");
+  if (!str || maxWidth <= 0) return "";
+  if (ctx.measureText(str).width <= maxWidth) return str;
+  const ellipsis = "…";
+  const ellipsisWidth = ctx.measureText(ellipsis).width;
+  if (ellipsisWidth > maxWidth) return "";
+  let low = 0;
+  let high = str.length;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (ctx.measureText(str.slice(0, mid) + ellipsis).width <= maxWidth) {
+      low = mid;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return low > 0 ? `${str.slice(0, low)}${ellipsis}` : ellipsis;
+}
+
+/** 兼容绘制圆角矩形路径 */
+function drawCanvasTooltipRoundedRect(ctx, x, y, width, height, radius) {
+  const r = Math.min(radius, width / 2, height / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + width - r, y);
+  ctx.quadraticCurveTo(x + width, y, x + width, y + r);
+  ctx.lineTo(x + width, y + height - r);
+  ctx.quadraticCurveTo(x + width, y + height, x + width - r, y + height);
+  ctx.lineTo(x + r, y + height);
+  ctx.quadraticCurveTo(x, y + height, x, y + height - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+/** 自适应宽度的 Canvas 曲线游标卡片：按真实字体分列测宽，名称超宽才截断、数值永不截断，左右翻转并严格钳位在绘图区内 */
+function drawAdaptiveChartTooltipCard(ctx, bounds, anchor, rows, options = {}) {
+  const validRows = (rows || []).filter(Boolean);
+  if (!validRows.length) return;
+  const ratio = options.ratio || 1;
+  const palette = options.palette || chartThemePalette();
+  const { left, right, top, bottom } = bounds;
+  const { x, y } = anchor;
+  const fontSize = (options.fontSize || 12) * ratio;
+  const fontRegular = `${fontSize}px Microsoft YaHei, Arial`;
+  const fontBold = `700 ${fontSize}px Microsoft YaHei, Arial`;
+  const fontValue = `600 ${fontSize}px Microsoft YaHei, Arial`;
+  const padX = 10 * ratio;
+  const padY = 8 * ratio;
+  const lineHeight = 18 * ratio;
+  const swatchW = 10 * ratio;
+  const swatchGap = 6 * ratio;
+  const colGap = 12 * ratio;
+  const safeMargin = 4 * ratio;
+  const anchorGap = 14 * ratio;
+
+  let naturalW = 0;
+  validRows.forEach((row) => {
+    if (row.kind === "title") {
+      ctx.font = fontBold;
+      naturalW = Math.max(naturalW, padX * 2 + ctx.measureText(String(row.text ?? "")).width);
+    } else if (row.kind === "series") {
+      ctx.font = fontRegular;
+      const labelW = ctx.measureText(String(row.label ?? "")).width;
+      ctx.font = fontValue;
+      const valueW = ctx.measureText(String(row.value ?? "")).width;
+      const swatchTotal = row.color ? (swatchW + swatchGap) : 0;
+      naturalW = Math.max(naturalW, padX * 2 + swatchTotal + labelW + colGap + valueW);
+    } else {
+      ctx.font = fontRegular;
+      naturalW = Math.max(naturalW, padX * 2 + ctx.measureText(String(row.text ?? "")).width);
+    }
+  });
+
+  const plotW = Math.max(0, right - left);
+  const maxBoxW = Math.max(120 * ratio, plotW - 12 * ratio);
+  const minBoxW = Math.min(maxBoxW, 136 * ratio);
+  const tooltipWidth = Math.min(maxBoxW, Math.max(minBoxW, Math.ceil(naturalW)));
+  const tooltipHeight = padY * 2 + validRows.length * lineHeight;
+
+  let tooltipX = x + anchorGap;
+  if (tooltipX + tooltipWidth > right - safeMargin) {
+    tooltipX = x - tooltipWidth - anchorGap;
+  }
+  const minX = left + safeMargin;
+  const maxX = Math.max(minX, right - tooltipWidth - safeMargin);
+  tooltipX = clamp(tooltipX, minX, maxX);
+
+  let tooltipY = y + anchorGap;
+  if (tooltipY + tooltipHeight > bottom - safeMargin) {
+    tooltipY = y - tooltipHeight - anchorGap;
+  }
+  const minY = top + safeMargin;
+  const maxY = Math.max(minY, bottom - tooltipHeight - safeMargin);
+  tooltipY = clamp(tooltipY, minY, maxY);
+
+  ctx.save();
+  if (options.shadow) {
+    ctx.shadowColor = "rgba(28, 45, 52, 0.18)";
+    ctx.shadowBlur = 12 * ratio;
+    ctx.shadowOffsetY = 3 * ratio;
+  }
+  ctx.fillStyle = palette.tooltipBg;
+  drawCanvasTooltipRoundedRect(ctx, tooltipX, tooltipY, tooltipWidth, tooltipHeight, 8 * ratio);
+  ctx.fill();
+  ctx.shadowColor = "transparent";
+  ctx.strokeStyle = palette.tooltipBorder;
+  ctx.lineWidth = 1 * ratio;
+  ctx.stroke();
+
+  ctx.textBaseline = "middle";
+  const contentRight = tooltipX + tooltipWidth - padX;
+  const maxSingleLineW = Math.max(0, tooltipWidth - padX * 2);
+
+  validRows.forEach((row, rowIndex) => {
+    const centerY = tooltipY + padY + (rowIndex + 0.5) * lineHeight;
+    if (row.kind === "title") {
+      ctx.font = fontBold;
+      ctx.fillStyle = palette.tooltipTitle;
+      ctx.textAlign = "left";
+      ctx.fillText(truncateCanvasText(ctx, row.text, maxSingleLineW), tooltipX + padX, centerY);
+    } else if (row.kind === "series") {
+      let labelStartX = tooltipX + padX;
+      if (row.color) {
+        ctx.fillStyle = row.color;
+        ctx.fillRect(labelStartX, centerY - 1.5 * ratio, swatchW, 3 * ratio);
+        labelStartX += swatchW + swatchGap;
+      }
+      const valueStr = String(row.value ?? "");
+      ctx.font = fontValue;
+      ctx.fillStyle = palette.tooltipText;
+      ctx.textAlign = "right";
+      ctx.fillText(valueStr, contentRight, centerY);
+      const valueW = ctx.measureText(valueStr).width;
+      const availLabelW = Math.max(0, contentRight - valueW - colGap - labelStartX);
+      ctx.font = fontRegular;
+      ctx.fillStyle = palette.tooltipText;
+      ctx.textAlign = "left";
+      const drawnLabel = truncateCanvasText(ctx, row.label, availLabelW);
+      if (drawnLabel) ctx.fillText(drawnLabel, labelStartX, centerY);
+    } else {
+      ctx.font = fontRegular;
+      ctx.fillStyle = palette.text || palette.tooltipText;
+      ctx.textAlign = "left";
+      ctx.fillText(truncateCanvasText(ctx, row.text, maxSingleLineW), tooltipX + padX, centerY);
+    }
+  });
+  ctx.restore();
+}
+
 function drawChartCursor(ctx, chartKey, canvas, plot, seriesData, options = {}) {
   const cursor = state.chartCursors?.[chartKey];
   const visibleSeries = (seriesData || []).filter((series) => !isChartSeriesHidden(chartKey, series.key));
@@ -823,31 +975,21 @@ function drawChartCursor(ctx, chartKey, canvas, plot, seriesData, options = {}) 
   });
 
   const ratio = options.ratio || 1;
-  ctx.font = `${12 * ratio}px Microsoft YaHei, Arial`;
   const valueFormatter = options.valueFormatter || ((value) => formatMeasurementValue(value));
   const tr = (text) => (typeof translatePhrase === "function" ? translatePhrase(text) : text);
-  const lines = [
-    timeLabel ? `${tr("时刻")}: ${timeLabel}` : "",
-    ...samples.slice(0, 6).map(({ series, point }) => `${series.label}: ${valueFormatter(point.value)}${series.unit ? ` ${series.unit}` : ""}`),
-    samples.length > 6 ? tr(`另有 ${samples.length - 6} 条曲线`) : "",
+  const rows = [
+    timeLabel ? { kind: "title", text: `${tr("时刻")}: ${timeLabel}` } : null,
+    ...samples.slice(0, 6).map(({ series, point }) => ({
+      kind: "series",
+      color: series.color,
+      label: String(series.label ?? ""),
+      value: `${valueFormatter(point.value)}${series.unit ? ` ${series.unit}` : ""}`,
+    })),
+    samples.length > 6 ? { kind: "meta", text: tr(`另有 ${samples.length - 6} 条曲线`) } : null,
   ].filter(Boolean);
-  const tooltipWidth = Math.max(150 * ratio, ...lines.map((line) => ctx.measureText(line).width + 24 * ratio));
-  const tooltipHeight = 14 * ratio + lines.length * 18 * ratio;
-  let tooltipX = x + 14 * ratio;
-  let tooltipY = y + 14 * ratio;
-  if (tooltipX + tooltipWidth > right - 6 * ratio) tooltipX = x - tooltipWidth - 14 * ratio;
-  if (tooltipY + tooltipHeight > bottom - 6 * ratio) tooltipY = y - tooltipHeight - 14 * ratio;
-  tooltipX = clamp(tooltipX, left + 6 * ratio, right - tooltipWidth - 6 * ratio);
-  tooltipY = clamp(tooltipY, top + 6 * ratio, bottom - tooltipHeight - 6 * ratio);
-  ctx.fillStyle = palette.tooltipBg;
-  ctx.strokeStyle = palette.tooltipBorder;
-  ctx.beginPath();
-  ctx.roundRect(tooltipX, tooltipY, tooltipWidth, tooltipHeight, 8 * ratio);
-  ctx.fill();
-  ctx.stroke();
-  lines.forEach((line, lineIndex) => {
-    ctx.fillStyle = lineIndex === 0 ? palette.tooltipTitle : palette.tooltipText;
-    ctx.fillText(line, tooltipX + 10 * ratio, tooltipY + 18 * ratio + lineIndex * 18 * ratio);
+  drawAdaptiveChartTooltipCard(ctx, { left, right, top, bottom }, { x, y }, rows, {
+    ratio,
+    palette,
   });
   ctx.restore();
 }

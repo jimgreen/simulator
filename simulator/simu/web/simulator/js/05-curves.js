@@ -1894,10 +1894,6 @@ function drawCurveCursor(ctx, canvas, plot, metas) {
   const tooltipMetas = metas.slice(0, 6);
   const extraCount = Math.max(0, metas.length - tooltipMetas.length);
   const timeLabel = formatCurveTableTime(pointMinute(index));
-  const valueLines = tooltipMetas.map((meta) => {
-    const value = roundCurveValue(meta.key, state.curveSeries[meta.key]?.[index] ?? 0);
-    return { meta, text: `${meta.label}: ${value} ${meta.unit}` };
-  });
 
   const palette = chartThemePalette();
   ctx.save();
@@ -1925,49 +1921,27 @@ function drawCurveCursor(ctx, canvas, plot, metas) {
     ctx.stroke();
   });
 
-  ctx.font = "12px Microsoft YaHei, Arial";
   const tr = (text) => (typeof translatePhrase === "function" ? translatePhrase(text) : text);
-  const title = `${tr("时刻")}: ${timeLabel}`;
-  const point = `${tr("点号")}: ${index + 1}`;
-  const lineTexts = [title, point, ...valueLines.map((line) => line.text), extraCount ? tr(`另有 ${extraCount} 条曲线`) : ""].filter(Boolean);
-  const tooltipWidth = Math.max(154, ...lineTexts.map((line) => ctx.measureText(line).width + 28));
-  const lineHeight = 18;
-  const tooltipHeight = 16 + lineTexts.length * lineHeight;
-  let tooltipX = x + 14;
-  let tooltipY = y + 14;
-  if (tooltipX + tooltipWidth > right - 6) tooltipX = x - tooltipWidth - 14;
-  if (tooltipY + tooltipHeight > bottom - 6) tooltipY = y - tooltipHeight - 14;
-  tooltipX = clamp(tooltipX, left + 6, right - tooltipWidth - 6);
-  tooltipY = clamp(tooltipY, top + 6, bottom - tooltipHeight - 6);
+  const rows = [
+    { kind: "title", text: `${tr("时刻")}: ${timeLabel}` },
+    { kind: "meta", text: `${tr("点号")}: ${index + 1}` },
+    ...tooltipMetas.map((meta) => {
+      const value = roundCurveValue(meta.key, state.curveSeries[meta.key]?.[index] ?? 0);
+      return {
+        kind: "series",
+        color: meta.color,
+        label: String(meta.label ?? ""),
+        value: `${value}${meta.unit ? ` ${meta.unit}` : ""}`,
+      };
+    }),
+    extraCount ? { kind: "meta", text: tr(`另有 ${extraCount} 条曲线`) } : null,
+  ].filter(Boolean);
 
-  ctx.shadowColor = "rgba(28, 45, 52, 0.18)";
-  ctx.shadowBlur = 12;
-  ctx.shadowOffsetY = 3;
-  ctx.fillStyle = palette.tooltipBg;
-  drawCurveTooltipBox(ctx, tooltipX, tooltipY, tooltipWidth, tooltipHeight);
-  ctx.fill();
-  ctx.shadowColor = "transparent";
-  ctx.strokeStyle = palette.tooltipBorder;
-  ctx.stroke();
-
-  ctx.fillStyle = palette.tooltipTitle;
-  ctx.font = "700 12px Microsoft YaHei, Arial";
-  ctx.fillText(title, tooltipX + 10, tooltipY + 18);
-  ctx.font = "12px Microsoft YaHei, Arial";
-  ctx.fillStyle = palette.text;
-  ctx.fillText(point, tooltipX + 10, tooltipY + 36);
-  valueLines.forEach((line, lineIndex) => {
-    const textY = tooltipY + 54 + lineIndex * lineHeight;
-    ctx.fillStyle = line.meta.color;
-    ctx.fillRect(tooltipX + 10, textY - 7, 10, 3);
-    ctx.fillStyle = palette.tooltipText;
-    ctx.fillText(line.text, tooltipX + 26, textY);
+  drawAdaptiveChartTooltipCard(ctx, { left, right, top, bottom }, { x, y }, rows, {
+    ratio: 1,
+    palette,
+    shadow: true,
   });
-  if (extraCount) {
-    ctx.fillStyle = palette.text;
-    const extraLabel = typeof translatePhrase === "function" ? translatePhrase(`另有 ${extraCount} 条曲线`) : `另有 ${extraCount} 条曲线`;
-    ctx.fillText(extraLabel, tooltipX + 10, tooltipY + 54 + valueLines.length * lineHeight);
-  }
   ctx.restore();
 }
 

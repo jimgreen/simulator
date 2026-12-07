@@ -1451,33 +1451,206 @@ function chartCursorSnapshot(seriesData, selectedKey, cursorX) {
   return samples.length ? { anchorPoint, samples } : null;
 }
 
+/** 按当前 Canvas 字体将超宽文本截断并追加省略号 */
+function truncateCanvasText(ctx, text, maxWidth) {
+  const str = String(text ?? "");
+  if (!str || maxWidth <= 0) return "";
+  if (ctx.measureText(str).width <= maxWidth) return str;
+  const ellipsis = "…";
+  const ellipsisWidth = ctx.measureText(ellipsis).width;
+  if (ellipsisWidth > maxWidth) return "";
+  let low = 0;
+  let high = str.length;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (ctx.measureText(str.slice(0, mid) + ellipsis).width <= maxWidth) {
+      low = mid;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return low > 0 ? `${str.slice(0, low)}${ellipsis}` : ellipsis;
+}
+
+/** 兼容绘制圆角矩形路径 */
+function drawCanvasTooltipRoundedRect(ctx, x, y, width, height, radius) {
+  const r = Math.min(radius, width / 2, height / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + width - r, y);
+  ctx.quadraticCurveTo(x + width, y, x + width, y + r);
+  ctx.lineTo(x + width, y + height - r);
+  ctx.quadraticCurveTo(x + width, y + height, x + width - r, y + height);
+  ctx.lineTo(x + r, y + height);
+  ctx.quadraticCurveTo(x, y + height, x, y + height - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+/** 自适应宽度的 Canvas 曲线游标卡片：按真实字体分列测宽，名称超宽才截断、数值永不截断，左右翻转并严格钳位在绘图区内 */
+function drawAdaptiveChartTooltipCard(ctx, bounds, anchor, rows, options = {}) {
+  const validRows = (rows || []).filter(Boolean);
+  if (!validRows.length) return;
+  const ratio = options.ratio || 1;
+  const palette = options.palette || chartThemePalette();
+  const { left, right, top, bottom } = bounds;
+  const { x, y } = anchor;
+  const fontSize = (options.fontSize || 12) * ratio;
+  const fontRegular = `${fontSize}px Microsoft YaHei, Arial`;
+  const fontBold = `700 ${fontSize}px Microsoft YaHei, Arial`;
+  const fontValue = `600 ${fontSize}px Microsoft YaHei, Arial`;
+  const padX = 10 * ratio;
+  const padY = 8 * ratio;
+  const lineHeight = 18 * ratio;
+  const swatchW = 10 * ratio;
+  const swatchGap = 6 * ratio;
+  const colGap = 12 * ratio;
+  const safeMargin = 4 * ratio;
+  const anchorGap = 14 * ratio;
+
+  let naturalW = 0;
+  validRows.forEach((row) => {
+    if (row.kind === "title") {
+      ctx.font = fontBold;
+      naturalW = Math.max(naturalW, padX * 2 + ctx.measureText(String(row.text ?? "")).width);
+    } else if (row.kind === "series") {
+      ctx.font = fontRegular;
+      const labelW = ctx.measureText(String(row.label ?? "")).width;
+      ctx.font = fontValue;
+      const valueW = ctx.measureText(String(row.value ?? "")).width;
+      const swatchTotal = row.color ? (swatchW + swatchGap) : 0;
+      naturalW = Math.max(naturalW, padX * 2 + swatchTotal + labelW + colGap + valueW);
+    } else {
+      ctx.font = fontRegular;
+      naturalW = Math.max(naturalW, padX * 2 + ctx.measureText(String(row.text ?? "")).width);
+    }
+  });
+
+  const plotW = Math.max(0, right - left);
+  const maxBoxW = Math.max(120 * ratio, plotW - 12 * ratio);
+  const minBoxW = Math.min(maxBoxW, 136 * ratio);
+  const tooltipWidth = Math.min(maxBoxW, Math.max(minBoxW, Math.ceil(naturalW)));
+  const tooltipHeight = padY * 2 + validRows.length * lineHeight;
+
+  let tooltipX = x + anchorGap;
+  if (tooltipX + tooltipWidth > right - safeMargin) {
+    tooltipX = x - tooltipWidth - anchorGap;
+  }
+  const minX = left + safeMargin;
+  const maxX = Math.max(minX, right - tooltipWidth - safeMargin);
+  tooltipX = clamp(tooltipX, minX, maxX);
+
+  let tooltipY = y + anchorGap;
+  if (tooltipY + tooltipHeight > bottom - safeMargin) {
+    tooltipY = y - tooltipHeight - anchorGap;
+  }
+  const minY = top + safeMargin;
+  const maxY = Math.max(minY, bottom - tooltipHeight - safeMargin);
+  tooltipY = clamp(tooltipY, minY, maxY);
+
+  ctx.save();
+  if (options.shadow) {
+    ctx.shadowColor = "rgba(28, 45, 52, 0.18)";
+    ctx.shadowBlur = 12 * ratio;
+    ctx.shadowOffsetY = 3 * ratio;
+  }
+  ctx.fillStyle = palette.tooltipBg;
+  drawCanvasTooltipRoundedRect(ctx, tooltipX, tooltipY, tooltipWidth, tooltipHeight, 8 * ratio);
+  ctx.fill();
+  ctx.shadowColor = "transparent";
+  ctx.strokeStyle = palette.tooltipBorder;
+  ctx.lineWidth = 1 * ratio;
+  ctx.stroke();
+
+  ctx.textBaseline = "middle";
+  const contentRight = tooltipX + tooltipWidth - padX;
+  const maxSingleLineW = Math.max(0, tooltipWidth - padX * 2);
+
+  validRows.forEach((row, rowIndex) => {
+    const centerY = tooltipY + padY + (rowIndex + 0.5) * lineHeight;
+    if (row.kind === "title") {
+      ctx.font = fontBold;
+      ctx.fillStyle = palette.tooltipTitle;
+      ctx.textAlign = "left";
+      ctx.fillText(truncateCanvasText(ctx, row.text, maxSingleLineW), tooltipX + padX, centerY);
+    } else if (row.kind === "series") {
+      let labelStartX = tooltipX + padX;
+      if (row.color) {
+        ctx.fillStyle = row.color;
+        ctx.fillRect(labelStartX, centerY - 1.5 * ratio, swatchW, 3 * ratio);
+        labelStartX += swatchW + swatchGap;
+      }
+      const valueStr = String(row.value ?? "");
+      ctx.font = fontValue;
+      ctx.fillStyle = palette.tooltipText;
+      ctx.textAlign = "right";
+      ctx.fillText(valueStr, contentRight, centerY);
+      const valueW = ctx.measureText(valueStr).width;
+      const availLabelW = Math.max(0, contentRight - valueW - colGap - labelStartX);
+      ctx.font = fontRegular;
+      ctx.fillStyle = palette.tooltipText;
+      ctx.textAlign = "left";
+      const drawnLabel = truncateCanvasText(ctx, row.label, availLabelW);
+      if (drawnLabel) ctx.fillText(drawnLabel, labelStartX, centerY);
+    } else {
+      ctx.font = fontRegular;
+      ctx.fillStyle = palette.text || palette.tooltipText;
+      ctx.textAlign = "left";
+      ctx.fillText(truncateCanvasText(ctx, row.text, maxSingleLineW), tooltipX + padX, centerY);
+    }
+  });
+  ctx.restore();
+}
+
 function drawInlineChartCursorLabels(ctx, canvas, plot, x, samples, options = {}) {
   const ratio = options.ratio || 1;
   const left = plot.left;
   const right = canvas.width - plot.right;
   const top = plot.top;
+  const bottom = canvas.height - plot.bottom;
+  const plotW = Math.max(0, right - left);
   const valueFormatter = options.valueFormatter || formatNumber;
   const maxSeries = Math.max(1, Number(options.maxSeries) || 10);
-  const labelHeight = 18 * ratio;
+  const pillHeight = 18 * ratio;
   const labelGap = 12 * ratio;
   const laneGap = 8 * ratio;
-  ctx.font = `${11 * ratio}px Microsoft YaHei, Arial`;
+  const safeMargin = 4 * ratio;
+  const dotOffsetX = 7 * ratio;
+  const textStartX = 14 * ratio;
+  const pillPadRight = 7 * ratio;
+  const colGap = 8 * ratio;
+  const chromeW = textStartX + pillPadRight;
+  const maxPillW = Math.max(120 * ratio, plotW - 12 * ratio);
+  const fontLabel = `${11 * ratio}px Microsoft YaHei, Arial`;
+  const fontValue = `600 ${11 * ratio}px Microsoft YaHei, Arial`;
+
+  // 碰撞测宽与实际绘制严格共用同一套分列测量结果，消除测宽/绘制偏差并保护右侧数值永不截断
   const labels = samples.slice(0, maxSeries).map(({ series, point }) => {
     const valueText = `${valueFormatter(point.value)}${series.unit ? ` ${series.unit}` : ""}`;
-    const text = `${series.label}: ${valueText}`;
+    ctx.font = fontValue;
+    const valueWidth = ctx.measureText(valueText).width;
+    ctx.font = fontLabel;
+    const rawLabel = String(series.label ?? "");
+    const rawLabelWidth = ctx.measureText(rawLabel).width;
+    const naturalWidth = chromeW + rawLabelWidth + (rawLabel ? colGap : 0) + valueWidth;
+    const pillWidth = Math.min(maxPillW, Math.ceil(naturalWidth));
+    const availLabelW = Math.max(0, pillWidth - chromeW - valueWidth - colGap);
+    const labelText = truncateCanvasText(ctx, rawLabel, availLabelW);
     return {
       series,
       point,
-      text,
-      width: ctx.measureText(text).width + 18 * ratio,
+      labelText,
+      valueText,
+      width: pillWidth,
     };
   });
   if (!labels.length) return;
 
   const maxLabelWidth = Math.max(...labels.map((label) => label.width));
   const laneStride = maxLabelWidth + laneGap;
-  const rightSpace = right - x - labelGap;
-  const leftSpace = x - left - labelGap;
+  const rightSpace = right - x - labelGap - safeMargin;
+  const leftSpace = x - left - labelGap - safeMargin;
   const occupiedLanes = { left: [], right: [] };
 
   const findPlacement = (label, side) => {
@@ -1486,13 +1659,13 @@ function drawInlineChartCursorLabels(ctx, canvas, plot, x, samples, options = {}
     const laneCount = Math.max(1, Math.floor((availableSpace + laneGap) / laneStride));
     for (let lane = 0; lane < laneCount; lane += 1) {
       const laneYs = occupiedLanes[side][lane] || [];
-      if (laneYs.some((previousY) => Math.abs(previousY - label.point.y) < labelHeight + 2 * ratio)) continue;
-      const labelX = side === "right"
+      if (laneYs.some((previousY) => Math.abs(previousY - label.point.y) < pillHeight + 2 * ratio)) continue;
+      const pillX = side === "right"
         ? x + labelGap + lane * laneStride
         : x - labelGap - label.width - lane * laneStride;
-      if (labelX < left + 2 * ratio || labelX + label.width > right - 2 * ratio) continue;
+      if (pillX < left + safeMargin || pillX + label.width > right - safeMargin) continue;
       occupiedLanes[side][lane] = [...laneYs, label.point.y];
-      return { side, labelX };
+      return { side, pillX };
     }
     return null;
   };
@@ -1512,50 +1685,37 @@ function drawInlineChartCursorLabels(ctx, canvas, plot, x, samples, options = {}
     if (placement) return { ...label, ...placement };
     const fallbackSide = rightSpace >= label.width || rightSpace >= leftSpace ? "right" : "left";
     const unclampedX = fallbackSide === "right" ? x + labelGap : x - labelGap - label.width;
+    const minX = left + safeMargin;
+    const maxX = Math.max(minX, right - label.width - safeMargin);
     return {
       ...label,
       side: fallbackSide,
-      labelX: clamp(unclampedX, left + 2 * ratio, right - label.width - 2 * ratio),
+      pillX: clamp(unclampedX, minX, maxX),
     };
   });
 
   const palette = options.palette || chartThemePalette();
-  const drawPill = (bx, by, bw, bh, radius) => {
-    const r = Math.min(radius, bw / 2, bh / 2);
-    ctx.beginPath();
-    ctx.moveTo(bx + r, by);
-    ctx.lineTo(bx + bw - r, by);
-    ctx.quadraticCurveTo(bx + bw, by, bx + bw, by + r);
-    ctx.lineTo(bx + bw, by + bh - r);
-    ctx.quadraticCurveTo(bx + bw, by + bh, bx + bw - r, by + bh);
-    ctx.lineTo(bx + r, by + bh);
-    ctx.quadraticCurveTo(bx, by + bh, bx, by + bh - r);
-    ctx.lineTo(bx, by + r);
-    ctx.quadraticCurveTo(bx, by, bx + r, by);
-    ctx.closePath();
-  };
-
-  ctx.textAlign = "left";
   ctx.textBaseline = "middle";
-  placements.forEach(({ series, point, text, side, labelX }) => {
-    const textWidth = ctx.measureText(text).width;
-    const pillPadX = 6 * ratio;
-    const pillHeight = 18 * ratio;
-    const pillWidth = textWidth + 16 * ratio + pillPadX;
-    const pillX = clamp(labelX - 2 * ratio, left + 2 * ratio, right - pillWidth - 2 * ratio);
-    const pillY = point.y - pillHeight / 2;
+  placements.forEach(({ series, point, labelText, valueText, width: pillWidth, side, pillX }) => {
+    const minX = left + safeMargin;
+    const maxX = Math.max(minX, right - pillWidth - safeMargin);
+    const safePillX = clamp(pillX, minX, maxX);
+    const minY = top + safeMargin;
+    const maxY = Math.max(minY, bottom - pillHeight - safeMargin);
+    const pillY = clamp(point.y - pillHeight / 2, minY, maxY);
+    const pillCenterY = pillY + pillHeight / 2;
     const connectorStartX = point.x + (side === "right" ? 6 : -6) * ratio;
-    const connectorEndX = side === "right" ? pillX : pillX + pillWidth;
+    const connectorEndX = side === "right" ? safePillX : safePillX + pillWidth;
     ctx.strokeStyle = series.color;
     ctx.globalAlpha = 0.72;
     ctx.lineWidth = 1 * ratio;
     ctx.beginPath();
     ctx.moveTo(connectorStartX, point.y);
-    ctx.lineTo(connectorEndX, point.y);
+    ctx.lineTo(connectorEndX, pillCenterY);
     ctx.stroke();
     ctx.globalAlpha = 1;
 
-    drawPill(pillX, pillY, pillWidth, pillHeight, 4 * ratio);
+    drawCanvasTooltipRoundedRect(ctx, safePillX, pillY, pillWidth, pillHeight, 4 * ratio);
     ctx.fillStyle = palette.labelBg || palette.tooltipBg;
     ctx.fill();
     ctx.strokeStyle = palette.labelBorder || palette.tooltipBorder;
@@ -1564,31 +1724,50 @@ function drawInlineChartCursorLabels(ctx, canvas, plot, x, samples, options = {}
 
     ctx.fillStyle = series.color;
     ctx.beginPath();
-    ctx.arc(pillX + 7 * ratio, point.y, 3 * ratio, 0, Math.PI * 2);
+    ctx.arc(safePillX + dotOffsetX, pillCenterY, 3 * ratio, 0, Math.PI * 2);
     ctx.fill();
+
+    // 数值 100% 完整右对齐绘制，名称在左侧可用宽度内绘制
+    ctx.font = fontValue;
     ctx.fillStyle = palette.labelText || palette.tooltipTitle;
-    ctx.fillText(text, pillX + 14 * ratio, point.y);
+    ctx.textAlign = "right";
+    ctx.fillText(valueText, safePillX + pillWidth - pillPadRight, pillCenterY);
+
+    if (labelText) {
+      ctx.font = fontLabel;
+      ctx.fillStyle = palette.labelText || palette.tooltipTitle;
+      ctx.textAlign = "left";
+      ctx.fillText(labelText, safePillX + textStartX, pillCenterY);
+    }
   });
 
   const timeLabel = String(options.timeLabel || "").trim();
   if (timeLabel) {
-    const text = `时刻: ${timeLabel}`;
-    ctx.font = `${11 * ratio}px Consolas, Microsoft YaHei, Arial`;
-    const textWidth = ctx.measureText(text).width;
+    const rawTime = `时刻: ${timeLabel}`;
+    ctx.font = `700 ${11 * ratio}px Consolas, Microsoft YaHei, Arial`;
     const pillPadX = 7 * ratio;
-    const pillHeight = 19 * ratio;
-    const pillWidth = textWidth + pillPadX * 2;
-    const preferredX = x + labelGap + pillWidth <= right ? x + labelGap : x - labelGap - pillWidth;
-    const pillX = clamp(preferredX, left + 2 * ratio, right - pillWidth - 2 * ratio);
-    const pillY = top + 3 * ratio;
-    drawPill(pillX, pillY, pillWidth, pillHeight, 4 * ratio);
+    const pillHeightTime = 19 * ratio;
+    const textMaxW = Math.max(0, maxPillW - pillPadX * 2);
+    const text = truncateCanvasText(ctx, rawTime, textMaxW);
+    const pillWidth = Math.min(maxPillW, Math.ceil(ctx.measureText(text).width + pillPadX * 2));
+    const preferredX = x + labelGap + pillWidth <= right - safeMargin
+      ? x + labelGap
+      : x - labelGap - pillWidth;
+    const minX = left + safeMargin;
+    const maxX = Math.max(minX, right - pillWidth - safeMargin);
+    const pillX = clamp(preferredX, minX, maxX);
+    const minY = top + safeMargin;
+    const maxY = Math.max(minY, bottom - pillHeightTime - safeMargin);
+    const pillY = clamp(top + safeMargin, minY, maxY);
+    drawCanvasTooltipRoundedRect(ctx, pillX, pillY, pillWidth, pillHeightTime, 4 * ratio);
     ctx.fillStyle = palette.labelBg || palette.tooltipBg;
     ctx.fill();
     ctx.strokeStyle = palette.labelBorder || palette.tooltipBorder;
     ctx.lineWidth = 1 * ratio;
     ctx.stroke();
     ctx.fillStyle = palette.labelMuted || palette.tooltipText;
-    ctx.fillText(text, pillX + pillPadX, pillY + pillHeight / 2);
+    ctx.textAlign = "left";
+    ctx.fillText(text, pillX + pillPadX, pillY + pillHeightTime / 2);
   }
 }
 
@@ -1648,29 +1827,19 @@ function drawChartCursor(ctx, chartKey, canvas, plot, seriesData, options = {}) 
     return;
   }
 
-  ctx.font = `${12 * ratio}px Microsoft YaHei, Arial`;
-  const lines = [
-    timeLabel ? `时刻: ${timeLabel}` : "",
-    ...samples.slice(0, maxSeries).map(({ series, point }) => `${series.label}: ${valueFormatter(point.value)}${series.unit ? ` ${series.unit}` : ""}`),
-    samples.length > maxSeries ? `另有 ${samples.length - maxSeries} 条曲线` : "",
+  const rows = [
+    timeLabel ? { kind: "title", text: `时刻: ${timeLabel}` } : null,
+    ...samples.slice(0, maxSeries).map(({ series, point }) => ({
+      kind: "series",
+      color: series.color,
+      label: String(series.label ?? ""),
+      value: `${valueFormatter(point.value)}${series.unit ? ` ${series.unit}` : ""}`,
+    })),
+    samples.length > maxSeries ? { kind: "meta", text: `另有 ${samples.length - maxSeries} 条曲线` } : null,
   ].filter(Boolean);
-  const tooltipWidth = Math.max(150 * ratio, ...lines.map((line) => ctx.measureText(line).width + 24 * ratio));
-  const tooltipHeight = 14 * ratio + lines.length * 18 * ratio;
-  let tooltipX = x + 14 * ratio;
-  let tooltipY = y + 14 * ratio;
-  if (tooltipX + tooltipWidth > right - 6 * ratio) tooltipX = x - tooltipWidth - 14 * ratio;
-  if (tooltipY + tooltipHeight > bottom - 6 * ratio) tooltipY = y - tooltipHeight - 14 * ratio;
-  tooltipX = clamp(tooltipX, left + 6 * ratio, right - tooltipWidth - 6 * ratio);
-  tooltipY = clamp(tooltipY, top + 6 * ratio, bottom - tooltipHeight - 6 * ratio);
-  ctx.fillStyle = palette.tooltipBg;
-  ctx.strokeStyle = palette.tooltipBorder;
-  ctx.beginPath();
-  ctx.roundRect(tooltipX, tooltipY, tooltipWidth, tooltipHeight, 8 * ratio);
-  ctx.fill();
-  ctx.stroke();
-  lines.forEach((line, lineIndex) => {
-    ctx.fillStyle = lineIndex === 0 ? palette.tooltipTitle : palette.tooltipText;
-    ctx.fillText(line, tooltipX + 10 * ratio, tooltipY + 18 * ratio + lineIndex * 18 * ratio);
+  drawAdaptiveChartTooltipCard(ctx, { left, right, top, bottom }, { x, y }, rows, {
+    ratio,
+    palette,
   });
   ctx.restore();
 }
