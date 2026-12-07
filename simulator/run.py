@@ -122,20 +122,26 @@ def main(argv=None):
         return 0
     log_dir = ROOT / "log"
     log_dir.mkdir(exist_ok=True)
-    logger = logging.getLogger("simu.web")
-    logger.setLevel(logging.INFO)
+    from shared.simu.runtime_log import configure_runtime_logger
+    configure_runtime_logger(log_dir, module="simulator", env_prefix="SIMULATOR")
     handler = RotatingFileHandler(
         log_dir / "web.log", maxBytes=5_000_000, backupCount=3, encoding="utf-8"
     )
-    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
-    logger.addHandler(handler)
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s [%(name)s] %(message)s"))
+    attached_loggers = [logging.getLogger(name) for name in ("simu", "simulator")]
+    for lg in attached_loggers:
+        lg.setLevel(logging.INFO)
+        lg.addHandler(handler)
+    logger = logging.getLogger("simu.web")
     try:
         return serve(defaults + forward_args)
-    except Exception:
+    except Exception as exc:
         logger.exception("Web service failed")
+        configure_runtime_logger(log_dir, module="simulator", env_prefix="SIMULATOR").log("ERROR", "service", "web_crash", "仿真台 Web 服务异常退出", exc=exc)
         raise
     finally:
-        logger.removeHandler(handler)
+        for lg in attached_loggers:
+            lg.removeHandler(handler)
         handler.close()
 
 

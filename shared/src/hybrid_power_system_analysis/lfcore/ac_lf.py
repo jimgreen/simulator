@@ -2999,6 +2999,11 @@ class ACPowerFlowCalc:
                     self._instance_solver_blacklist.add(resolved_name)
                     if self.verbose:
                         print(f"[ac_lf] 可选稀疏求解器 {resolved_name!r} 失败，回退到 scipy: {exc}")
+                    try:
+                        from shared.simu.runtime_log import get_runtime_logger
+                        get_runtime_logger().log_throttled(f"ac_lf:fallback:{resolved_name}", "WARNING", "solver", "sparse_solver_fallback", f"交流潮流可选稀疏求解器 {resolved_name} 失败，已回退 scipy", cooldown_sec=60.0, exc=exc)
+                    except Exception:
+                        pass
                 reusable_factorizer = None
                 resolved_name, solver_fn = "scipy", spsolve
                 self._linear_solver_resolved, self._linear_solver_fn = "scipy", spsolve
@@ -3009,6 +3014,11 @@ class ACPowerFlowCalc:
         # 未收敛
         if self.verbose:
             print(f"达到最大迭代次数 {self.max_iter}，未收敛")
+        try:
+            from shared.simu.runtime_log import get_runtime_logger
+            get_runtime_logger().log_throttled("ac_lf:not_converged", "WARNING", "solver", "ac_lf_not_converged", f"交流潮流达到最大迭代次数 {self.max_iter} 未收敛", cooldown_sec=60.0)
+        except Exception:
+            pass
         self.x = x
         self._write_back()
         return -1

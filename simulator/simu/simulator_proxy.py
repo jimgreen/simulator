@@ -249,6 +249,61 @@ def make_simulator_proxy_server(
                         raise ValueError("请指定有效的 rtu_id")
                     items = host.list_points(int(raw_rtu), raw_kind)
                     self._send_json({"rtu_id": int(raw_rtu), "kind": raw_kind, "items": items})
+                elif path in {"/runtime-logs", "/runtime-logs.html"}:
+                    from shared.simu.runtime_log import render_runtime_log_viewer_html
+                    html_bytes = render_runtime_log_viewer_html(
+                        module_title="Simulator 运行日志文件 (.log)",
+                        api_prefix="/api/system-logs",
+                        back_url="/",
+                    ).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", str(len(html_bytes)))
+                    self.end_headers()
+                    self.wfile.write(html_bytes)
+                elif path == "/api/system-logs/files":
+                    from shared.simu.runtime_log import get_runtime_logger
+                    query = parse_qs(urlparse(self.path).query)
+                    self._send_json(get_runtime_logger().list_files(
+                        date_str=(query.get("date") or [""])[0],
+                        name_filter=(query.get("name") or [""])[0],
+                    ))
+                elif path == "/api/system-logs/read":
+                    from shared.simu.runtime_log import get_runtime_logger
+                    query = parse_qs(urlparse(self.path).query)
+                    raw_lim = (query.get("limit") or ["500"])[0]
+                    lim = int(raw_lim) if str(raw_lim).isdigit() else 500
+                    try:
+                        self._send_json(get_runtime_logger().read_logs(
+                            file_name=(query.get("file") or [""])[0],
+                            date_str=(query.get("date") or [""])[0],
+                            name_filter=(query.get("name") or [""])[0],
+                            level=(query.get("level") or [""])[0],
+                            log_type=(query.get("type") or [""])[0],
+                            keyword=(query.get("keyword") or [""])[0],
+                            limit=lim,
+                            order=(query.get("order") or ["desc"])[0],
+                        ))
+                    except FileNotFoundError as exc:
+                        self._send_json({"error": str(exc)}, status=404)
+                elif path == "/api/system-logs/download":
+                    from shared.simu.runtime_log import get_runtime_logger
+                    query = parse_qs(urlparse(self.path).query)
+                    try:
+                        fpath = get_runtime_logger().resolve_file_path((query.get("file") or [""])[0])
+                        data = fpath.read_bytes()
+                        self.send_response(200)
+                        self.send_header("Content-Type", "text/plain; charset=utf-8")
+                        self.send_header("Content-Disposition", f'attachment; filename="{fpath.name}"')
+                        self.send_header("Content-Length", str(len(data)))
+                        self.end_headers()
+                        self.wfile.write(data)
+                    except FileNotFoundError as exc:
+                        self._send_json({"error": str(exc)}, status=404)
+                elif path == "/api/system-logs/config":
+                    from shared.simu.runtime_log import get_runtime_logger
+                    self._send_json(get_runtime_logger().get_config())
                 elif path == "/api/simulator104/logs":
                     host = _require_iec104_host()
                     query = parse_qs(urlparse(self.path).query)
@@ -368,6 +423,30 @@ def make_simulator_proxy_server(
                 self._send_json(error_payload, status=400)
             except Exception as exc:
                 logging.getLogger("simu.web").exception("Simulator proxy GET error")
+                try:
+                    from shared.simu.runtime_log import get_runtime_logger
+                    get_runtime_logger().log_throttled(f"proxy:get:{self.path}", "ERROR", "http", "proxy_get_500", f"Simulator Proxy GET 异常 {self.path}", cooldown_sec=15.0, exc=exc)
+                except Exception:
+                    pass
+                self._send_json({"error": f"服务器内部异常：{exc}"}, status=500)
+
+        def do_PUT(self) -> None:
+            try:
+                path = urlparse(self.path).path
+                if path == "/api/system-logs/config":
+                    from shared.simu.runtime_log import get_runtime_logger
+                    payload = self._read_json(max_bytes=65536)
+                    if "retention_days" not in payload:
+                        raise ValueError("缺少 retention_days 参数")
+                    self._send_json(get_runtime_logger().set_retention_days(payload["retention_days"]))
+                    return
+                self._send_json({"error": f"Unknown proxy PUT route: {path}"}, status=404)
+            except CLIENT_DISCONNECT_ERRORS:
+                return
+            except ValueError as exc:
+                self._send_json({"error": str(exc)}, status=400)
+            except Exception as exc:
+                logging.getLogger("simu.web").exception("Simulator proxy PUT error")
                 self._send_json({"error": f"服务器内部异常：{exc}"}, status=500)
 
         def _send_trainee_link(self) -> None:
@@ -637,6 +716,10 @@ def make_simulator_proxy_server(
                         return
                     self._send_json({"error": f"Unknown proxy API route: {path}"}, status=404)
                     return
+                elif path == "/api/system-logs/cleanup":
+                    from shared.simu.runtime_log import get_runtime_logger
+                    self._send_json(get_runtime_logger().cleanup_expired(force=True))
+                    return
                 else:
                     self._send_json({"error": f"Unknown proxy API route: {path}"}, status=404)
                     return
@@ -658,6 +741,11 @@ def make_simulator_proxy_server(
                 self._send_json(body, status=400)
             except Exception as exc:
                 logging.getLogger("simu.web").exception("Simulator proxy POST error")
+                try:
+                    from shared.simu.runtime_log import get_runtime_logger
+                    get_runtime_logger().log_throttled(f"proxy:post:{self.path}", "ERROR", "http", "proxy_post_500", f"Simulator Proxy POST 异常 {self.path}", cooldown_sec=15.0, exc=exc)
+                except Exception:
+                    pass
                 self._send_json({"error": f"服务器内部异常：{exc}"}, status=500)
 
         @staticmethod

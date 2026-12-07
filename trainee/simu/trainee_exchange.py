@@ -3239,6 +3239,12 @@ class TraineeRealtimeExchange:
                 services = []
                 enumeration_succeeded = False
                 self._last_registry_error = str(exc)
+                _EXCHANGE_LOG.warning("Trainee exchange service enumeration failed: %s", exc)
+                try:
+                    from shared.simu.runtime_log import get_runtime_logger
+                    get_runtime_logger().log_throttled("trainee_exchange:enum", "WARNING", "trainee_exchange", "service_enum_failed", "学员台枚举模型服务列表失败", cooldown_sec=60.0, exc=exc)
+                except Exception:
+                    pass
             now_monotonic = time.monotonic()
             next_delays = []
             for service in services:
@@ -3276,6 +3282,19 @@ class TraineeRealtimeExchange:
                         getattr(service, "model_id", ""),
                         exc,
                     )
+                    try:
+                        from shared.simu.runtime_log import get_runtime_logger
+                        get_runtime_logger().log_throttled(
+                            f"trainee_exchange:loop:{getattr(service, 'model_id', '')}",
+                            "ERROR",
+                            "trainee_exchange",
+                            "worker_loop_error",
+                            f"学员台后台通信刷新循环异常 (model={getattr(service, 'model_id', '')})",
+                            cooldown_sec=60.0,
+                            exc=exc,
+                        )
+                    except Exception:
+                        pass
                     continue
             if enumeration_succeeded:
                 with self._states_lock:

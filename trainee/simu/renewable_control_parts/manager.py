@@ -3287,6 +3287,22 @@ class TraineeRenewableControlManager:
         def run_pending_cycle() -> Dict[str, Any]:
             try:
                 return callback(*args, **dict(kwargs))
+            except Exception as exc:
+                _TRAINEE_CTRL_LOG.exception("Trainee renewable control background cycle failed")
+                try:
+                    from shared.simu.runtime_log import get_runtime_logger
+                    get_runtime_logger().log_throttled(
+                        f"trainee_ctrl:bg:{getattr(service, 'model_id', '')}",
+                        "ERROR",
+                        "trainee_control",
+                        "bg_cycle_failed",
+                        f"学员台后台自动控制周期执行异常 (model={getattr(service, 'model_id', '')})",
+                        cooldown_sec=30.0,
+                        exc=exc,
+                    )
+                except Exception:
+                    pass
+                return {"ok": False, "error": str(exc)}
             finally:
                 with state.lock:
                     state.background_cycle_pending = False

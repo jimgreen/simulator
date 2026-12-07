@@ -421,6 +421,24 @@ class PolarMicrogridHandler(BaseHTTPRequestHandler):
             if path.startswith("/api/ai/"):
                 self._handle_ai_get(path)
                 return
+            if path in {"/runtime-logs", "/runtime-logs.html"}:
+                from .runtime_log import render_runtime_log_viewer_html
+                title = "学员台运行日志文件 (.log)" if self._ctx.role == "trainee" else "Simulator 运行日志文件 (.log)"
+                body = render_runtime_log_viewer_html(
+                    module_title=title,
+                    api_prefix="/api/system-logs",
+                    back_url="/",
+                ).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if path.startswith("/api/system-logs/"):
+                self._handle_api_get()
+                return
             if path == EXTERNAL_REALTIME_INPUTS_PATH and self._ctx.role != "simulator":
                 self._handle_api_get()
                 return
@@ -499,6 +517,11 @@ class PolarMicrogridHandler(BaseHTTPRequestHandler):
             )
         except Exception as exc:
             logging.getLogger("simu.web").exception("Unhandled GET error for %s", self.path)
+            try:
+                from .runtime_log import get_runtime_logger
+                get_runtime_logger().log_throttled(f"http:get:{self.path}", "ERROR", "http", "get_500", f"GET 内部异常 {self.path}", cooldown_sec=15.0, exc=exc)
+            except Exception:
+                pass
             self._send_json(
                 {"error": str(exc), **self._external_error_metadata({})},
                 status=500,
@@ -508,6 +531,20 @@ class PolarMicrogridHandler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         mutated_successfully = False
         try:
+            if path == "/api/system-logs/cleanup":
+                from .runtime_log import get_runtime_logger
+                self._send_json(get_runtime_logger().cleanup_expired(force=True))
+                return
+            if path == "/api/system-logs/config":
+                from .runtime_log import get_runtime_logger
+                body = self._read_json(max_bytes=65536)
+                if "retention_days" not in body:
+                    raise JsonApiError(400, "缺少 retention_days 参数")
+                try:
+                    self._send_json(get_runtime_logger().set_retention_days(body["retention_days"]))
+                except ValueError as exc:
+                    raise JsonApiError(400, str(exc)) from exc
+                return
             if path == EXTERNAL_REALTIME_INPUTS_PATH and self._ctx.role != "simulator":
                 self._handle_api_post()
                 mutated_successfully = True
@@ -562,6 +599,11 @@ class PolarMicrogridHandler(BaseHTTPRequestHandler):
             )
         except Exception as exc:
             logging.getLogger("simu.web").exception("Unhandled POST error for %s", self.path)
+            try:
+                from .runtime_log import get_runtime_logger
+                get_runtime_logger().log_throttled(f"http:post:{self.path}", "ERROR", "http", "post_500", f"POST 内部异常 {self.path}", cooldown_sec=15.0, exc=exc)
+            except Exception:
+                pass
             self._send_json(
                 {"error": str(exc), **self._external_error_metadata({})},
                 status=500,
@@ -1963,6 +2005,50 @@ class PolarMicrogridHandler(BaseHTTPRequestHandler):
                 project_trainee_interstation_snapshot(snapshot_payload)
             post_snap_key = self._frame_cache_key(target, "snapshot")
             self._send_cached_json(post_snap_key if post_snap_key == snap_cache_key else None, snapshot_payload)
+        elif path == "/api/system-logs/files":
+            from .runtime_log import get_runtime_logger
+            q = parse_qs(urlparse(self.path).query)
+            self._send_json(get_runtime_logger().list_files(
+                date_str=(q.get("date") or [""])[0],
+                name_filter=(q.get("name") or [""])[0],
+            ))
+        elif path == "/api/system-logs/read":
+            from .runtime_log import get_runtime_logger
+            q = parse_qs(urlparse(self.path).query)
+            try:
+                self._send_json(get_runtime_logger().read_logs(
+                    file_name=(q.get("file") or [""])[0],
+                    date_str=(q.get("date") or [""])[0],
+                    name_filter=(q.get("name") or [""])[0],
+                    level=(q.get("level") or [""])[0],
+                    log_type=(q.get("type") or [""])[0],
+                    keyword=(q.get("keyword") or [""])[0],
+                    limit=self._int_query("limit", 500, 1, 5000),
+                    order=(q.get("order") or ["desc"])[0],
+                ))
+            except ValueError as exc:
+                raise JsonApiError(400, str(exc)) from exc
+            except FileNotFoundError as exc:
+                raise JsonApiError(404, str(exc)) from exc
+        elif path == "/api/system-logs/download":
+            from .runtime_log import get_runtime_logger
+            q = parse_qs(urlparse(self.path).query)
+            try:
+                fpath = get_runtime_logger().resolve_file_path((q.get("file") or [""])[0])
+            except ValueError as exc:
+                raise JsonApiError(400, str(exc)) from exc
+            except FileNotFoundError as exc:
+                raise JsonApiError(404, str(exc)) from exc
+            data = fpath.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Disposition", f'attachment; filename="{fpath.name}"')
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        elif path == "/api/system-logs/config":
+            from .runtime_log import get_runtime_logger
+            self._send_json(get_runtime_logger().get_config())
         elif path == "/api/runtime-logs":
             self._send_json(
                 target.runtime_logs_delta(

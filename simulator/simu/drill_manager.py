@@ -1477,7 +1477,12 @@ class DrillAssessmentManager:
                     )
                     return u, snap
                 except Exception as exc:
-                    logger.debug("采样模型服务 (%s) 失败：%s", u, exc)
+                    logger.warning("采样模型服务 (%s) 失败：%s", u, exc)
+                    try:
+                        from shared.simu.runtime_log import get_runtime_logger
+                        get_runtime_logger().log_throttled(f"drill:fetch:{u}", "WARNING", "drill", "sample_service_failed", f"演练考核采样模型服务失败：{u}", cooldown_sec=60.0, exc=exc)
+                    except Exception:
+                        pass
                     return u, None
 
             if len(unique_urls) <= 1:
@@ -1539,7 +1544,12 @@ class DrillAssessmentManager:
             try:
                 self.sample_active_sessions(blocking=False)
             except Exception as exc:
-                logger.debug("演练后台采样轮询异常：%s", exc)
+                logger.warning("演练后台采样轮询异常：%s", exc)
+                try:
+                    from shared.simu.runtime_log import get_runtime_logger
+                    get_runtime_logger().log_throttled("drill:poll_loop", "ERROR", "drill", "poll_loop_error", "演练考核后台采样轮询异常", cooldown_sec=60.0, exc=exc)
+                except Exception:
+                    pass
 
     def _finalize_session_locked(
         self,
