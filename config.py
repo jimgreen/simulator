@@ -19,33 +19,74 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Callable, Mapping, Sequence
 
-# ==================== 1. 公共基础配置（各模块仅修改以下默认值） ====================
+# ==================== 1. 公共基础配置（统一由上级公共 config.py 下发） ====================
 MODULE_NAME: str = "simulator"
 ENV_PREFIX: str = "SIMULATOR"
 
 # 本模块仓库根目录（用于解析相对路径形式的 WORKSPACE）
 PROJECT_ROOT: Path = Path(__file__).resolve().parent
 
-# 默认工作区根目录（支持绝对路径，或相对于 PROJECT_ROOT 的相对路径）
-WORKSPACE: str = "../workspace"
 
-# 默认运行态名称（仿真平台默认使用 simulation）
-RUNTIME: str = "simulation"
+def _load_platform_defaults(
+    module_name: str,
+    project_root: Path,
+    fallback: Mapping[str, object],
+) -> dict[str, object]:
+    """优先从上级公共 config.py（如 D:\\codex\\config.py）加载公用字段，缺失时平滑回退。"""
+    import importlib.util
+    import sys
 
-# 默认场景名称（如 "qinling"；也兼容旧式多段 "simulation/qinling"）
-SCENE: str = "qinling"
+    shared_path = project_root.parent / "config.py"
+    if shared_path.is_file():
+        mod_key = "_codex_platform_config"
+        shared_mod = sys.modules.get(mod_key)
+        cached_file = getattr(shared_mod, "__file__", None) if shared_mod is not None else None
+        if shared_mod is None or not cached_file or Path(cached_file).resolve() != shared_path.resolve():
+            spec = importlib.util.spec_from_file_location(mod_key, shared_path)
+            if spec is not None and spec.loader is not None:
+                loaded = importlib.util.module_from_spec(spec)
+                sys.modules[mod_key] = loaded
+                spec.loader.exec_module(loaded)
+                shared_mod = loaded
+        getter = getattr(shared_mod, "get_module_config", None)
+        if callable(getter):
+            return dict(getter(module_name, project_root=project_root, fallback=fallback))
+    return {
+        "workspace": fallback["workspace"],
+        "runtime": fallback["runtime"],
+        "scene": fallback["scene"],
+        "host": fallback["host"],
+        "port": fallback["port"],
+        "ports": dict(fallback["ports"]),  # type: ignore[arg-type]
+    }
 
-# 默认服务监听地址与多服务端口映射（教员端 / 演练子实例 / 学员端 / MCP / IEC104）
-HOST: str = "127.0.0.1"
-PORT: int = 18710
-PORTS: dict[str, int] = {
-    "simulator": 18710,
-    "first_service": 18711,
-    "trainee": 18720,
-    "mcp": 18730,
-    "scada104_web": 8878,
-    "scada104_iec104": 2405,
-}
+
+# 默认工作区 / 运行态 / 场景 / 监听地址 / 端口统一从公共 config.py 读取（独立部署无上级文件时使用兜底）
+_PLATFORM_DEFAULTS = _load_platform_defaults(
+    MODULE_NAME,
+    PROJECT_ROOT,
+    fallback={
+        "workspace": "../workspace",
+        "runtime": "simulation",
+        "scene": "qinling",
+        "host": "127.0.0.1",
+        "port": 18710,
+        "ports": {
+            "simulator": 18710,
+            "first_service": 18711,
+            "trainee": 18720,
+            "mcp": 18730,
+            "scada104_web": 8878,
+            "scada104_iec104": 2405,
+        },
+    },
+)
+WORKSPACE: str = str(_PLATFORM_DEFAULTS["workspace"])
+RUNTIME: str = str(_PLATFORM_DEFAULTS["runtime"])
+SCENE: str = str(_PLATFORM_DEFAULTS["scene"])
+HOST: str = str(_PLATFORM_DEFAULTS["host"])
+PORT: int = int(_PLATFORM_DEFAULTS["port"])  # type: ignore[arg-type]
+PORTS: dict[str, int] = {str(k): int(v) for k, v in dict(_PLATFORM_DEFAULTS["ports"]).items()}  # type: ignore[arg-type]
 
 
 # ==================== 2. 公共标准配置核心（跨模块格式完全一致） ====================
