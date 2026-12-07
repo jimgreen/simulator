@@ -1894,7 +1894,7 @@ def build_manual_html() -> str:
 {{
   "host": "127.0.0.1",
   "port": 18710,
-  "data_dir": "../../workspace/simulation/qinling/simulator/simulator",
+  "data_dir": "../../workspace/qinling/simulation/simulator/simulator",
   "first_service_port": 18711
 }}
 
@@ -1902,7 +1902,7 @@ def build_manual_html() -> str:
 {{
   "host": "127.0.0.1",
   "port": 18720,
-  "data_dir": "../../workspace/simulation/qinling/simulator/trainee"
+  "data_dir": "../../workspace/qinling/simulation/simulator/trainee"
 }}</code></pre>
         <p>如果只是临时测试一下，也可以直接用命令行参数覆盖，比如 <code>python -X utf8 simulator/run.py --port 18810</code>。</p>
 

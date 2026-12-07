@@ -175,12 +175,14 @@ else:
 
     def get_scene_dir(
         workspace: str | Path | None = None,
+        runtime: str | None = None,
         scene: str | None = None,
     ) -> Path:
         ws_dir = get_workspace_dir(workspace)
         sc_text = get_scene(scene)
         if not sc_text:
-            return ws_dir
+            rt_name = get_runtime(runtime)
+            return (ws_dir / rt_name).resolve() if rt_name else ws_dir
         sc_path = Path(sc_text).expanduser()
         if sc_path.is_absolute():
             return sc_path.resolve()
@@ -192,11 +194,14 @@ else:
         single = parts[0]
         if ws_dir.name.lower() in {"simulation", "realtime"}:
             return (ws_dir / single).resolve()
-        direct = (ws_dir / single).resolve()
-        domain_dir = (ws_dir / DEFAULT_SCENE_DOMAIN / single).resolve()
-        if direct.is_dir() and not domain_dir.is_dir():
-            return direct
-        return domain_dir
+        rt_name = get_runtime(runtime) or DEFAULT_SCENE_DOMAIN
+        if rt_name:
+            direct = (ws_dir / single).resolve()
+            domain_dir = (ws_dir / single / rt_name).resolve()
+            if (direct / MODULE_SUBDIR).is_dir() and not domain_dir.is_dir() and runtime is None:
+                return direct
+            return domain_dir
+        return (ws_dir / single).resolve()
 
     def get_role_data_dir(
         role: str = "simulator",
@@ -355,7 +360,7 @@ else:
             "--scene",
             dest="scene",
             default=None,
-            help="可选：指定仿真场景标识或路径，如 qinling 或 simulation/qinling（未指定时使用 config.py 中的 SCENE）",
+            help="可选：指定仿真场景标识或路径，如 qinling 或 qinling/simulation（未指定时使用 config.py 中的 SCENE）",
         )
         return parser
 

@@ -178,18 +178,27 @@ class BaseRuntimeConfig:
         return self.ports_dict.get(key, self.port)
 
     @property
-    def runtime_dir(self) -> Path:
-        return self.workspace / self.runtime if self.runtime else self.workspace
-
-    @property
-    def scene_dir(self) -> Path:
-        base = self.runtime_dir
-        target = Path(os.path.abspath(base / self.scene)) if self.scene else base
+    def scene_root_dir(self) -> Path:
+        target = Path(os.path.abspath(self.workspace / self.scene)) if self.scene else self.workspace
         try:
             target.relative_to(self.workspace)
         except ValueError as exc:
             raise ValueError(f"scene 路径不能超出 workspace 根目录：{self.scene!r}") from exc
         return target
+
+    @property
+    def runtime_dir(self) -> Path:
+        base = self.scene_root_dir
+        target = Path(os.path.abspath(base / self.runtime)) if self.runtime else base
+        try:
+            target.relative_to(self.workspace)
+        except ValueError as exc:
+            raise ValueError(f"runtime 路径不能超出 workspace 根目录：{self.runtime!r}") from exc
+        return target
+
+    @property
+    def scene_dir(self) -> Path:
+        return self.runtime_dir
 
     @property
     def sqldb_dir(self) -> Path:
@@ -729,7 +738,7 @@ def get_scene_dir(
     runtime: str | None = None,
     scene: str | None = None,
 ) -> Path:
-    """解析当前生效的场景目录路径，兼容三段式与旧式多段 scene（如 ``simulation/qinling``）。"""
+    """解析当前生效的场景目录路径，兼容三段式（``<workspace>/<scene>/<runtime>``）与多段 scene（如 ``qinling/simulation``）。"""
     ws_dir = get_workspace_dir(workspace)
     sc_text = get_scene(scene)
     if not sc_text:
@@ -753,8 +762,8 @@ def get_scene_dir(
     rt_name = get_runtime(runtime)
     if rt_name:
         direct = (ws_dir / single).resolve()
-        domain_dir = (ws_dir / rt_name / single).resolve()
-        if direct.is_dir() and not domain_dir.is_dir() and runtime is None:
+        domain_dir = (ws_dir / single / rt_name).resolve()
+        if (direct / MODULE_SUBDIR).is_dir() and not domain_dir.is_dir() and runtime is None:
             return direct
         return domain_dir
     return (ws_dir / single).resolve()

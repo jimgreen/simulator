@@ -8,7 +8,7 @@ python -X utf8 run.py
 ```
 
 Web 默认地址为 http://127.0.0.1:18720/，可在 `startup.json` 修改，也可用 `--host` 和 `--port` 覆盖。
-数据根目录由 `startup.json` 的 `data_dir` 设置。当前学员端的数据目录是 `D:\codex\workspace\simulation\qinling\simulator\trainee`，其中 `models/` 存放模型，`runtime/` 存放运行状态。Web 和程序日志写入应用目录下的 `log/`。
+数据根目录由 `startup.json` 的 `data_dir` 设置。当前学员端的数据目录是 `D:\codex\workspace\qinling\simulation\simulator\trainee`，其中 `models/` 存放模型，`runtime/` 存放运行状态。Web 和程序日志写入应用目录下的 `log/`。
 
 本文件夹包含业务代码和潮流内核。移动应用时，将 `data_dir` 指向对应的数据根目录即可独立运行。
 

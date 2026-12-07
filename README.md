@@ -17,4 +17,4 @@ python -m pip install -r requirements.txt
 python -X utf8 -m mcp_server
 ```
 
-首次使用时，请使用 Python 3.11+ 安装根目录 `requirements.txt`（或按需分别安装 `shared/requirements.txt` 与 `mcp_server/requirements.txt`），并检查 `startup.json` 的 `data_dir`。当前数据根目录分别为 `D:\codex\workspace\simulation\qinling\simulator\simulator` 与 `D:\codex\workspace\simulation\qinling\simulator\trainee`。
+首次使用时，请使用 Python 3.11+ 安装根目录 `requirements.txt`（或按需分别安装 `shared/requirements.txt` 与 `mcp_server/requirements.txt`），并检查 `startup.json` 的 `data_dir`。当前数据根目录分别为 `D:\codex\workspace\qinling\simulation\simulator\simulator` 与 `D:\codex\workspace\qinling\simulation\simulator\trainee`。
