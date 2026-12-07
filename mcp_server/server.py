@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import re
 import sys
@@ -36,6 +37,70 @@ from .client import (
 )
 
 _SESSION_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_ALLOWED_LOG_LEVELS = {"DEBUG", "INFO", "WARNING", "ERROR"}
+_RUNTIME_LOG_MOD: Any = None
+
+
+def _load_runtime_log_module() -> Any:
+    """按文件直接加载零依赖的 shared/simu/runtime_log.py，避免触发 shared.simu 重型引擎导入。"""
+    global _RUNTIME_LOG_MOD
+    for key in ("shared.simu.runtime_log", "simu.runtime_log"):
+        existing = sys.modules.get(key)
+        if existing is not None:
+            _RUNTIME_LOG_MOD = existing
+            return existing
+    if _RUNTIME_LOG_MOD is not None:
+        return _RUNTIME_LOG_MOD
+    mod_path = _REPO_ROOT / "shared" / "simu" / "runtime_log.py"
+    spec = importlib.util.spec_from_file_location("_polar_runtime_log", mod_path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"无法加载运行日志模块: {mod_path}")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["_polar_runtime_log"] = mod
+    spec.loader.exec_module(mod)
+    _RUNTIME_LOG_MOD = mod
+    return mod
+
+
+def _get_local_runtime_logger() -> Any:
+    """获取本机运行日志器；若尚未显式配置且 simulator/log 存在，则指向教员端日志目录。"""
+    mod = _load_runtime_log_module()
+    if getattr(mod, "_GLOBAL_LOGGER", None) is not None:
+        return mod.get_runtime_logger()
+    sim_log_dir = _REPO_ROOT / "simulator" / "log"
+    if sim_log_dir.is_dir():
+        return mod.configure_runtime_logger(sim_log_dir, module="simulator", env_prefix="SIMULATOR")
+    return mod.get_runtime_logger()
+
+
+def _parse_retention_days(value: Any) -> int:
+    return _load_runtime_log_module()._parse_retention_days(value)
+
+
+def _normalize_query_level(level: Optional[str]) -> str:
+    """校验并规整运行日志级别过滤参数（支持 INFO / WARNING / ERROR 或留空）。"""
+    raw = str(level or "").strip().upper()
+    if raw in {"", "ALL"}:
+        return ""
+    if raw == "WARN":
+        return "WARNING"
+    if raw in {"CRITICAL", "FATAL"}:
+        return "ERROR"
+    if raw in _ALLOWED_LOG_LEVELS:
+        return raw
+    raise ValueError("level 仅支持 INFO / WARNING / ERROR（或留空表示全部）")
+
+
+def _split_filename_filter(filename: Optional[str]) -> tuple[str, str]:
+    """区分精确 .log 文件名与模糊名称子串，并拦截路径穿越字符。"""
+    clean = str(filename or "").strip()
+    if not clean:
+        return "", ""
+    if "/" in clean or "\\" in clean or ".." in clean:
+        raise ValueError("无效的日志文件名")
+    if clean.lower().endswith(".log"):
+        return clean, ""
+    return "", clean
 
 
 def _ann(
@@ -399,6 +464,150 @@ def create_mcp_server(
             if len(out_logs) >= max_n:
                 break
         return {"model_id": resolved_id, "returned": len(out_logs), "logs": out_logs}
+
+    @mcp.tool(
+        name="polar_sim_list_runtime_logs",
+        title="[只读] 列出按天运行日志文件",
+        annotations=_ann("[只读] 列出按天运行日志文件", read_only=True, idempotent=True),
+        meta=_meta("polar_sim", "read_only"),
+    )
+    def polar_sim_list_runtime_logs(
+        date: str = "",
+        filename: str = "",
+    ) -> dict[str, Any]:
+        """[只读] 列出按天滚动存储的运行日志文件清单，支持按日期（YYYY-MM-DD）和文件名子串过滤。
+
+        Args:
+            date: 可选日期过滤（如 2026-04-01），留空返回全部日期。
+            filename: 可选文件名过滤关键字（不区分大小写），留空返回全部文件。
+        """
+        date_str = str(date or "").strip()
+        name_filter = str(filename or "").strip()
+        try:
+            res = backend.sim_get(
+                "/api/system-logs/files",
+                query={"date": date_str, "name": name_filter},
+                timeout=8.0,
+            )
+            if isinstance(res, dict) and "files" in res:
+                return res
+        except PolarClientError:
+            pass
+        return _get_local_runtime_logger().list_files(date_str=date_str, name_filter=name_filter)
+
+    @mcp.tool(
+        name="polar_sim_query_runtime_logs",
+        title="[只读] 查询按天运行日志内容",
+        annotations=_ann("[只读] 查询按天运行日志内容", read_only=True, idempotent=True),
+        meta=_meta("polar_sim", "read_only"),
+    )
+    def polar_sim_query_runtime_logs(
+        date: str = "",
+        filename: str = "",
+        keyword: str = "",
+        level: str = "",
+        limit: int = 200,
+    ) -> dict[str, Any]:
+        """[只读] 查询指定日期或日志文件中的按天运行日志内容，支持关键字、日志级别（INFO/WARNING/ERROR）与条数上限过滤。
+
+        Args:
+            date: 可选日期过滤（YYYY-MM-DD），未指定 filename 时自动定位该日最新文件。
+            filename: 可选精确 .log 文件名或文件名子串过滤。
+            keyword: 可选正文关键字过滤（不区分大小写）。
+            level: 可选级别过滤（INFO / WARNING / ERROR），留空返回全部级别。
+            limit: 返回日志条数上限（1~5000，默认 200）。
+        """
+        date_str = str(date or "").strip()
+        file_name_arg, name_filter_arg = _split_filename_filter(filename)
+        norm_level = _normalize_query_level(level)
+        kw = str(keyword or "").strip()
+        max_n = max(1, min(5000, int(limit)))
+        try:
+            res = backend.sim_get(
+                "/api/system-logs/read",
+                query={
+                    "file": file_name_arg,
+                    "date": date_str,
+                    "name": name_filter_arg,
+                    "level": norm_level,
+                    "keyword": kw,
+                    "limit": max_n,
+                },
+                timeout=10.0,
+            )
+            if isinstance(res, dict) and "items" in res:
+                return res
+        except PolarClientError as exc:
+            if exc.status == 404:
+                raise FileNotFoundError(str(exc)) from exc
+            if exc.status == 400:
+                raise ValueError(str(exc)) from exc
+        return _get_local_runtime_logger().read_logs(
+            file_name=file_name_arg,
+            date_str=date_str,
+            name_filter=name_filter_arg,
+            level=norm_level,
+            keyword=kw,
+            limit=max_n,
+        )
+
+    @mcp.tool(
+        name="polar_sim_get_runtime_log_retention",
+        title="[只读] 获取运行日志保留策略",
+        annotations=_ann("[只读] 获取运行日志保留策略", read_only=True, idempotent=True),
+        meta=_meta("polar_sim", "read_only"),
+    )
+    def polar_sim_get_runtime_log_retention() -> dict[str, Any]:
+        """[只读] 获取按天运行日志的当前保留天数策略、日志目录与默认保留天数。"""
+        try:
+            res = backend.sim_get("/api/system-logs/config", timeout=8.0)
+            if isinstance(res, dict) and "retention_days" in res:
+                return res
+        except PolarClientError:
+            pass
+        return _get_local_runtime_logger().get_config()
+
+    @mcp.tool(
+        name="polar_sim_set_runtime_log_retention",
+        title="[高危写操作] 设置运行日志保留天数并清理过期日志",
+        annotations=_ann("[高危写操作] 设置运行日志保留天数并清理过期日志", read_only=False, destructive=True),
+        meta=_meta("polar_sim", "high_risk_control"),
+    )
+    def polar_sim_set_runtime_log_retention(retention_days: int) -> dict[str, Any]:
+        """[高危写操作] 设置按天运行日志保留天数（1..3650）并立即扫描删除已过期的 .log 文件。
+
+        Args:
+            retention_days: 日志保留天数，必须为 1 到 3650 之间的整数。
+        """
+        days = _parse_retention_days(retention_days)
+        try:
+            cfg = backend.request_json(
+                backend.simulator_url,
+                "/api/system-logs/config",
+                method="PUT",
+                payload={"retention_days": days},
+                timeout=8.0,
+            )
+            if isinstance(cfg, dict) and "retention_days" in cfg:
+                cleanup = backend.sim_post("/api/system-logs/cleanup", {}, timeout=12.0)
+                return {
+                    **cfg,
+                    "cleanup": cleanup,
+                    "removed_files": cleanup.get("removed_files", 0) if isinstance(cleanup, dict) else 0,
+                    "freed_bytes": cleanup.get("freed_bytes", 0) if isinstance(cleanup, dict) else 0,
+                }
+        except PolarClientError as exc:
+            if exc.status == 400:
+                raise ValueError(str(exc)) from exc
+        rlog = _get_local_runtime_logger()
+        cfg = rlog.set_retention_days(days)
+        cleanup = rlog.cleanup_expired(force=True)
+        return {
+            **cfg,
+            "cleanup": cleanup,
+            "removed_files": cleanup.get("removed_files", 0),
+            "freed_bytes": cleanup.get("freed_bytes", 0),
+        }
 
     @mcp.tool(
         name="polar_sim_list_controls",

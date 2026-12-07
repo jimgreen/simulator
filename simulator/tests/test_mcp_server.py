@@ -129,7 +129,7 @@ class McpServerUnitTests(unittest.TestCase):
             return tools, resources, prompts
 
         tools, resources, prompts = asyncio.run(_inspect())
-        self.assertEqual(len(tools), 33)
+        self.assertEqual(len(tools), 37)
         self.assertEqual(len(resources), 4)
         self.assertEqual(len(prompts), 3)
 
@@ -170,9 +170,10 @@ class McpServerUnitTests(unittest.TestCase):
             "polar_trainee_control_renewable",
             "polar_trainee_join_drill",
             "polar_scada104_control_process",
+            "polar_sim_set_runtime_log_retention",
         ):
             self.assertIn(expected_high_risk, high_risk_names)
-        self.assertGreaterEqual(len(read_only_names), 14)
+        self.assertGreaterEqual(len(read_only_names), 17)
 
     def test_core_tool_calls_and_guards(self) -> None:
         recorded: list[tuple[str, str, Any]] = []
@@ -288,7 +289,7 @@ class McpServerUnitTests(unittest.TestCase):
                 )
                 self.assertEqual(r_tools.status_code, 200, r_tools.text)
                 tool_list = r_tools.json()["result"]["tools"]
-                self.assertEqual(len(tool_list), 33)
+                self.assertEqual(len(tool_list), 37)
                 # 校验响应中保留了 annotations 与高危 destructiveHint
                 by_name = {t["name"]: t for t in tool_list}
                 self.assertTrue(by_name["polar_sim_execute_controls"]["annotations"]["destructiveHint"])
@@ -356,6 +357,118 @@ class McpServerUnitTests(unittest.TestCase):
                 await task
 
         asyncio.run(_run_with_lifespan())
+
+    def test_runtime_log_mcp_tools_local_and_remote_modes(self) -> None:
+        """回归验证按天运行日志 4 个 MCP 工具在本地回退模式与远程代理模式下均可靠工作。"""
+        from datetime import date, timedelta
+        from mcp_server.server import _load_runtime_log_module
+
+        rlog_mod = _load_runtime_log_module()
+        orig_logger = rlog_mod._GLOBAL_LOGGER
+
+        async def _call(mcp_obj: Any, name: str, args: dict[str, Any]) -> Any:
+            raw = await mcp_obj.call_tool(name, args)
+            if isinstance(raw, tuple) and len(raw) == 2 and isinstance(raw[1], dict):
+                return raw[1]
+            blocks = raw[0] if isinstance(raw, tuple) else raw
+            return json.loads(blocks[0].text)
+
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                log_dir = Path(tmp)
+                logger = rlog_mod.configure_runtime_logger(log_dir, module="simulator", env_prefix="SIMULATOR")
+                today_str = date.today().isoformat()
+                old_day = (date.today() - timedelta(days=20)).strftime("%Y%m%d")
+                old_file = log_dir / f"simulator-runtime-{old_day}.log"
+                old_file.write_text("2025-01-01 00:00:00.000 [INFO] [sys] [old] expired log\n", encoding="utf-8")
+
+                logger.log("INFO", "service", "boot", "simulator boot ok")
+                logger.log("WARNING", "drill", "slow_sample", "sample latency high")
+                logger.log("ERROR", "http", "proxy_500", "backend boom keyword_hit")
+
+                # 1. 本地回退模式（fake_http 未实现 /api/system-logs/*）
+                recorded: list[tuple[str, str, Any]] = []
+                mcp_local = create_mcp_server(_make_fake_backend(recorded))
+
+                async def _run_local() -> None:
+                    listed = await _call(mcp_local, "polar_sim_list_runtime_logs", {"date": today_str, "filename": "simulator"})
+                    self.assertEqual(len(listed["files"]), 1)
+                    today_fname = listed["files"][0]["name"]
+
+                    queried_err = await _call(
+                        mcp_local,
+                        "polar_sim_query_runtime_logs",
+                        {"date": today_str, "filename": today_fname, "keyword": "keyword_hit", "level": "ERROR", "limit": 50},
+                    )
+                    self.assertEqual(queried_err["matched_lines"], 1)
+                    self.assertEqual(queried_err["items"][0]["level"], "ERROR")
+                    self.assertIn("keyword_hit", queried_err["items"][0]["message"])
+
+                    queried_warn = await _call(
+                        mcp_local,
+                        "polar_sim_query_runtime_logs",
+                        {"level": "WARNING", "limit": 10},
+                    )
+                    self.assertEqual(queried_warn["matched_lines"], 1)
+                    self.assertEqual(queried_warn["items"][0]["level"], "WARNING")
+
+                    cfg = await _call(mcp_local, "polar_sim_get_runtime_log_retention", {})
+                    self.assertEqual(cfg["retention_days"], 90)
+
+                    # 非法保留天数与路径穿越必须被拦截
+                    with self.assertRaises(Exception):
+                        await _call(mcp_local, "polar_sim_set_runtime_log_retention", {"retention_days": 0})
+                    with self.assertRaises(Exception):
+                        await _call(mcp_local, "polar_sim_set_runtime_log_retention", {"retention_days": 4000})
+                    with self.assertRaises(Exception):
+                        await _call(mcp_local, "polar_sim_query_runtime_logs", {"filename": "../secret.log"})
+
+                    # 设置保留 7 天并立即清理过期旧文件
+                    updated = await _call(mcp_local, "polar_sim_set_runtime_log_retention", {"retention_days": 7})
+                    self.assertEqual(updated["retention_days"], 7)
+                    self.assertEqual(updated["removed_files"], 1)
+                    self.assertFalse(old_file.exists())
+
+                    cfg2 = await _call(mcp_local, "polar_sim_get_runtime_log_retention", {})
+                    self.assertEqual(cfg2["retention_days"], 7)
+
+                asyncio.run(_run_local())
+
+                # 2. 远程代理模式（后端响应 /api/system-logs/*）
+                remote_calls: list[tuple[str, str, Any]] = []
+
+                def remote_http(url: str, *, method: str = "GET", payload: Any = None, timeout: float = 12.0) -> Any:
+                    remote_calls.append((method.upper(), url, payload))
+                    if "/api/system-logs/files" in url:
+                        return {"module": "simulator", "retention_days": 30, "dates": [today_str], "total_files": 1, "files": [{"name": "remote.log", "date": today_str}]}
+                    if "/api/system-logs/read" in url:
+                        return {"module": "simulator", "file": "remote.log", "matched_lines": 1, "items": [{"level": "INFO", "message": "from_remote"}]}
+                    if "/api/system-logs/config" in url and method.upper() == "GET":
+                        return {"module": "simulator", "retention_days": 30, "default_retention_days": 90}
+                    if "/api/system-logs/config" in url and method.upper() == "PUT":
+                        return {"module": "simulator", "retention_days": (payload or {}).get("retention_days")}
+                    if "/api/system-logs/cleanup" in url and method.upper() == "POST":
+                        return {"skipped": False, "retention_days": 15, "removed_files": 2, "freed_bytes": 512}
+                    return {"ok": True}
+
+                mcp_remote = create_mcp_server(
+                    PolarBackendClient(simulator_url="http://127.0.0.1:18710", trainee_url="http://127.0.0.1:18720", http_fn=remote_http)
+                )
+
+                async def _run_remote() -> None:
+                    r_list = await _call(mcp_remote, "polar_sim_list_runtime_logs", {"date": today_str})
+                    self.assertEqual(r_list["files"][0]["name"], "remote.log")
+                    r_read = await _call(mcp_remote, "polar_sim_query_runtime_logs", {"filename": "remote.log", "level": "INFO"})
+                    self.assertEqual(r_read["items"][0]["message"], "from_remote")
+                    r_cfg = await _call(mcp_remote, "polar_sim_get_runtime_log_retention", {})
+                    self.assertEqual(r_cfg["retention_days"], 30)
+                    r_set = await _call(mcp_remote, "polar_sim_set_runtime_log_retention", {"retention_days": 15})
+                    self.assertEqual(r_set["retention_days"], 15)
+                    self.assertEqual(r_set["removed_files"], 2)
+
+                asyncio.run(_run_remote())
+        finally:
+            rlog_mod._GLOBAL_LOGGER = orig_logger
 
 
 if __name__ == "__main__":
