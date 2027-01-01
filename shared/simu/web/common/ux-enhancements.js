@@ -873,34 +873,50 @@
       if (sidebarMode === "overlay" && isHidden) setHoverPeek(false);
     });
 
-    // 左栏底部追加极简「内嵌 / 悬浮」模式切换按钮与「隐藏左栏」按钮
-    const sidebarFooter = sidebar.querySelector(".app-sidebar-footer");
-    let modeBtn = document.getElementById("uxSidebarModeBtn");
-    let footerHideBtn = document.getElementById("uxSidebarHideBtn");
-    if (sidebarFooter && !modeBtn) {
-      const ctrlRow = document.createElement("div");
-      ctrlRow.className = "ux-sidebar-footer-controls";
-
-      modeBtn = document.createElement("button");
-      modeBtn.id = "uxSidebarModeBtn";
-      modeBtn.type = "button";
-      modeBtn.className = "ux-sidebar-mini-btn";
-      modeBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg><span class="nav-label"></span>';
-      modeBtn.addEventListener("click", () => {
-        setSidebarMode(sidebarMode === "overlay" ? "docked" : "overlay", true);
+    // 左栏顶部注入全平台统一模式切换控制条（[悬浮 | 内嵌] + [<] 隐藏按钮）
+    let topModeBar = document.getElementById("uxSidebarTopBar");
+    let btnFloat = null;
+    let btnDock = null;
+    let topHideBtn = null;
+    if (!topModeBar) {
+      topModeBar = document.createElement("div");
+      topModeBar.id = "uxSidebarTopBar";
+      topModeBar.className = "ui-sidebar-bar ux-sidebar-top-bar";
+      topModeBar.setAttribute("role", "group");
+      topModeBar.setAttribute("aria-label", "Sidebar Mode");
+      topModeBar.innerHTML =
+        '<div class="ui-sidebar-mode-seg">' +
+          '<button type="button" class="ui-sidebar-mode-btn" id="uxSbFloatBtn" data-ux-sb-mode="overlay">' +
+            '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="10" height="16" rx="2"/><path d="M17 7h4M17 12h4M17 17h4"/></svg>' +
+            '<span class="ux-sb-lbl"></span>' +
+          '</button>' +
+          '<button type="button" class="ui-sidebar-mode-btn" id="uxSbDockBtn" data-ux-sb-mode="docked">' +
+            '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>' +
+            '<span class="ux-sb-lbl"></span>' +
+          '</button>' +
+        '</div>' +
+        '<button type="button" class="ui-sidebar-hide-btn" id="uxSidebarHideBtn">' +
+          '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>' +
+        '</button>';
+      sidebar.prepend(topModeBar);
+      btnFloat = topModeBar.querySelector("#uxSbFloatBtn");
+      btnDock = topModeBar.querySelector("#uxSbDockBtn");
+      topHideBtn = topModeBar.querySelector("#uxSidebarHideBtn");
+      btnFloat?.addEventListener("click", () => {
+        setSidebarMode("overlay", true);
+        if (isHidden) setSidebarHidden(false, true);
       });
-
-      footerHideBtn = document.createElement("button");
-      footerHideBtn.id = "uxSidebarHideBtn";
-      footerHideBtn.type = "button";
-      footerHideBtn.className = "ux-sidebar-mini-btn";
-      footerHideBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg><span class="nav-label" data-ux-zh="隐藏左栏"></span>';
-      footerHideBtn.addEventListener("click", () => {
+      btnDock?.addEventListener("click", () => {
+        setSidebarMode("docked", true);
+        if (isHidden) setSidebarHidden(false, true);
+      });
+      topHideBtn?.addEventListener("click", () => {
         setSidebarHidden(true, true);
       });
-
-      ctrlRow.append(modeBtn, footerHideBtn);
-      sidebarFooter.prepend(ctrlRow);
+    } else {
+      btnFloat = topModeBar.querySelector("#uxSbFloatBtn");
+      btnDock = topModeBar.querySelector("#uxSbDockBtn");
+      topHideBtn = topModeBar.querySelector("#uxSidebarHideBtn");
     }
 
     function syncSidebarControlsUi() {
@@ -911,23 +927,30 @@
         topBtn.title = `${label} (${tr(isOverlay ? "悬浮" : "内嵌")})`;
         topBtn.setAttribute("aria-label", label);
         topBtn.setAttribute("aria-pressed", isHidden ? "false" : "true");
+        topBtn.classList.toggle("is-active", !isHidden);
         topBtn.classList.toggle("is-sidebar-hidden", isHidden);
         topBtn.classList.toggle("is-sidebar-overlay", isOverlay);
       }
-      if (modeBtn) {
-        const modeText = tr(isOverlay ? "悬浮" : "内嵌");
-        modeBtn.title = `${tr("切换左栏模式")} · ${modeText}`;
-        modeBtn.setAttribute("aria-label", modeBtn.title);
-        modeBtn.classList.toggle("is-active", isOverlay);
-        const lbl = modeBtn.querySelector(".nav-label");
-        if (lbl) lbl.textContent = modeText;
+      if (btnFloat) {
+        const fTxt = tr("悬浮");
+        btnFloat.classList.toggle("is-active", isOverlay);
+        btnFloat.setAttribute("aria-pressed", String(isOverlay));
+        btnFloat.title = fTxt;
+        const lbl = btnFloat.querySelector(".ux-sb-lbl");
+        if (lbl) lbl.textContent = fTxt;
       }
-      if (footerHideBtn) {
+      if (btnDock) {
+        const dTxt = tr("内嵌");
+        btnDock.classList.toggle("is-active", !isOverlay);
+        btnDock.setAttribute("aria-pressed", String(!isOverlay));
+        btnDock.title = dTxt;
+        const lbl = btnDock.querySelector(".ux-sb-lbl");
+        if (lbl) lbl.textContent = dTxt;
+      }
+      if (topHideBtn) {
         const hideTxt = tr("隐藏左栏");
-        footerHideBtn.title = hideTxt;
-        footerHideBtn.setAttribute("aria-label", hideTxt);
-        const lbl = footerHideBtn.querySelector(".nav-label");
-        if (lbl) lbl.textContent = hideTxt;
+        topHideBtn.title = hideTxt;
+        topHideBtn.setAttribute("aria-label", hideTxt);
       }
       document.querySelectorAll("[data-ux-sidebar-mode]").forEach((btn) => {
         btn.classList.toggle("is-active", btn.dataset.uxSidebarMode === sidebarMode);

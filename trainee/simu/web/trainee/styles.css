@@ -9995,3 +9995,100 @@ textarea {
   background: #171513;
   border-color: rgba(245, 158, 11, 0.28);
 }
+
+
+/* ==================== 全平台统一左侧栏规范覆盖层（对标 FES） ==================== */
+#uxSidebarToggleBtn {
+  width: 28px !important;
+  height: 28px !important;
+  min-width: 28px !important;
+  min-height: 28px !important;
+  padding: 0 !important;
+  border-radius: 6px !important;
+}
+#appSidebar #uxSidebarTopBar.ui-sidebar-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px 8px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-color, rgba(148, 163, 184, 0.25)) 65%, transparent);
+  flex-shrink: 0;
+}
+#appSidebar #uxSidebarTopBar .ui-sidebar-mode-seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--text-primary, #f8fafc) 8%, transparent);
+}
+#appSidebar #uxSidebarTopBar .ui-sidebar-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 0.76;
+  cursor: pointer;
+}
+#appSidebar #uxSidebarTopBar .ui-sidebar-mode-btn:hover { opacity: 1; }
+#appSidebar #uxSidebarTopBar .ui-sidebar-mode-btn.is-active {
+  background: var(--accent, #38bdf8);
+  color: var(--accent-contrast, #04131e);
+  opacity: 1;
+}
+#appSidebar #uxSidebarTopBar .ui-sidebar-hide-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--border-color, rgba(148, 163, 184, 0.28)) 70%, transparent);
+  background: transparent;
+  color: inherit;
+  opacity: 0.78;
+  cursor: pointer;
+}
+#appSidebar #uxSidebarTopBar .ui-sidebar-hide-btn:hover {
+  opacity: 1;
+  border-color: var(--accent, #38bdf8);
+  color: var(--accent, #38bdf8);
+}
+#appSidebar .app-sidebar-footer { display: none !important; }
+#appSidebar .nav-item-btn,
+#appSidebar .sidebar-nav-btn {
+  position: relative;
+  min-height: 34px !important;
+  height: 34px !important;
+  padding: 0 10px !important;
+  border: 0 !important;
+  border-radius: 6px !important;
+  font-size: 12.5px !important;
+}
+#appSidebar .nav-item-btn.is-active::before,
+#appSidebar .sidebar-nav-btn.is-active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--accent, #38bdf8);
+}
+#appSidebar {
+  scrollbar-width: thin !important;
+  scrollbar-color: rgba(148, 163, 184, 0.28) transparent !important;
+}
