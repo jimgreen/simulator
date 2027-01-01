@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Mapping, Optional
 
 import httpx
+from mcp_types.version import LATEST_PROTOCOL_VERSION
 
 from mcp_server.client import PolarBackendClient
 from mcp_server.run import build_streamable_http_app
@@ -17,6 +18,10 @@ from mcp_server.server import create_mcp_server
 
 ALLOWED_PREFIXES = ("polar_sim_", "polar_drill_", "polar_trainee_", "polar_scada104_")
 RISK_TAGS = ("[只读]", "[写操作]", "[高危写操作]", "[高危控机]", "[高危删除]")
+MODERN_META = {
+    "io.modelcontextprotocol/protocolVersion": LATEST_PROTOCOL_VERSION,
+    "io.modelcontextprotocol/clientCapabilities": {},
+}
 
 
 def _make_fake_backend(recorded: list[tuple[str, str, Any]]) -> PolarBackendClient:
@@ -147,12 +152,12 @@ class McpServerUnitTests(unittest.TestCase):
             )
             self.assertIsNotNone(t.annotations, f"工具 {t.name} 缺少 ToolAnnotations")
             if desc.startswith("[只读]"):
-                self.assertTrue(t.annotations.readOnlyHint, f"只读工具 {t.name} readOnlyHint 应为 True")
-                self.assertFalse(t.annotations.destructiveHint, f"只读工具 {t.name} destructiveHint 应为 False")
+                self.assertTrue(t.annotations.read_only_hint, f"只读工具 {t.name} read_only_hint 应为 True")
+                self.assertFalse(t.annotations.destructive_hint, f"只读工具 {t.name} destructive_hint 应为 False")
                 read_only_names.add(t.name)
             elif desc.startswith(("[高危控机]", "[高危写操作]", "[高危删除]")):
-                self.assertFalse(t.annotations.readOnlyHint, f"高危工具 {t.name} readOnlyHint 应为 False")
-                self.assertTrue(t.annotations.destructiveHint, f"高危工具 {t.name} destructiveHint 应为 True")
+                self.assertFalse(t.annotations.read_only_hint, f"高危工具 {t.name} read_only_hint 应为 False")
+                self.assertTrue(t.annotations.destructive_hint, f"高危工具 {t.name} destructive_hint 应为 True")
                 high_risk_names.add(t.name)
 
         # 确认核心控机与删改工具均纳入高危清单
@@ -180,12 +185,11 @@ class McpServerUnitTests(unittest.TestCase):
         mcp = create_mcp_server(_make_fake_backend(recorded))
 
         async def _call(name: str, args: dict[str, Any]) -> Any:
-            raw = await mcp.call_tool(name, args)
-            # FastMCP.call_tool 可能返回 (content_list, structured_dict) 或 content_list
-            if isinstance(raw, tuple) and len(raw) == 2 and isinstance(raw[1], dict):
-                return raw[1]
-            blocks = raw[0] if isinstance(raw, tuple) else raw
-            return json.loads(blocks[0].text)
+            res = await mcp.call_tool(name, args)
+            self.assertFalse(res.is_error, f"Tool {name} returned is_error=True: {res}")
+            if isinstance(res.structured_content, dict):
+                return res.structured_content
+            return json.loads(res.content[0].text)
 
         async def _run() -> None:
             snap = await _call("polar_sim_get_snapshot", {"model_id": "秦岭站"})
@@ -239,7 +243,8 @@ class McpServerUnitTests(unittest.TestCase):
         asyncio.run(_run())
 
     def test_streamable_http_protocol_on_mcp_and_api_mcp(self) -> None:
-        """验证 Streamable HTTP 在 /mcp、/api/mcp 与 /health 上完整支持 initialize / tools/list / tools/call / resources/list / resources/read。"""
+        """验证 Streamable HTTP 在 /mcp、/api/mcp 与 /health 上完整支持 mcp 2.4.1 (2026-07-28) 无状态协议与经典握手。"""
+        self.assertEqual(LATEST_PROTOCOL_VERSION, "2026-07-28")
         recorded: list[tuple[str, str, Any]] = []
         app = build_streamable_http_app(
             _make_fake_backend(recorded),
@@ -250,29 +255,66 @@ class McpServerUnitTests(unittest.TestCase):
         )
 
         async def _verify_endpoint(endpoint: str) -> None:
-            headers = {
+            base_headers = {
                 "Accept": "application/json, text/event-stream",
                 "Content-Type": "application/json",
             }
+
+            async def _post_modern(
+                client: httpx.AsyncClient,
+                method: str,
+                params: Optional[dict[str, Any]] = None,
+                req_id: int = 1,
+            ) -> dict[str, Any]:
+                req_params = dict(params or {})
+                req_params["_meta"] = dict(MODERN_META)
+                hdrs = {
+                    **base_headers,
+                    "MCP-Protocol-Version": LATEST_PROTOCOL_VERSION,
+                    "MCP-Method": method,
+                }
+                target_name = req_params.get("name") or req_params.get("uri")
+                if isinstance(target_name, str):
+                    hdrs["MCP-Name"] = target_name
+                resp = await client.post(
+                    endpoint,
+                    headers=hdrs,
+                    json={"jsonrpc": "2.0", "id": req_id, "method": method, "params": req_params},
+                )
+                self.assertEqual(resp.status_code, 200, f"{endpoint} {method} -> {resp.status_code}: {resp.text}")
+                body = resp.json()
+                self.assertNotIn("error", body, f"JSON-RPC error on {method}: {body.get('error')}")
+                return body["result"]
+
             transport = httpx.ASGITransport(app=app)
             async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:18730") as client:
-                # 1. GET /health
-                h = await client.get("/health")
-                self.assertEqual(h.status_code, 200)
-                self.assertTrue(h.json()["ok"])
+                # 1. GET /health 与 /api/health
+                for health_path in ("/health", "/api/health"):
+                    h = await client.get(health_path)
+                    self.assertEqual(h.status_code, 200)
+                    self.assertTrue(h.json()["ok"])
 
-                # 2. initialize
+                # 2. 最新 2026-07-28 协议：server/discover 无状态发现
+                disc = await _post_modern(client, "server/discover", {}, req_id=1)
+                self.assertIn(LATEST_PROTOCOL_VERSION, disc["supportedVersions"])
+                self.assertIn("tools", disc["capabilities"])
+                self.assertIn("resources", disc["capabilities"])
+                self.assertIn("prompts", disc["capabilities"])
+                server_info = (disc.get("_meta") or {}).get("io.modelcontextprotocol/serverInfo") or {}
+                self.assertEqual(server_info.get("name"), "polar-microgrid-mcp")
+
+                # 3. 兼容经典 initialize 握手
                 r_init = await client.post(
                     endpoint,
-                    headers=headers,
+                    headers=base_headers,
                     json={
                         "jsonrpc": "2.0",
-                        "id": 1,
+                        "id": 2,
                         "method": "initialize",
                         "params": {
-                            "protocolVersion": "2025-03-26",
+                            "protocolVersion": "2025-11-25",
                             "capabilities": {},
-                            "clientInfo": {"name": "unittest-client", "version": "1.0.0"},
+                            "clientInfo": {"name": "unittest-client", "version": "2.4.1"},
                         },
                     },
                 )
@@ -281,57 +323,32 @@ class McpServerUnitTests(unittest.TestCase):
                 self.assertIn("result", init_json)
                 self.assertEqual(init_json["result"]["serverInfo"]["name"], "polar-microgrid-mcp")
 
-                # 3. tools/list
-                r_tools = await client.post(
-                    endpoint,
-                    headers=headers,
-                    json={"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
-                )
-                self.assertEqual(r_tools.status_code, 200, r_tools.text)
-                tool_list = r_tools.json()["result"]["tools"]
+                # 4. tools/list（2026-07-28 无状态请求）
+                tool_list = (await _post_modern(client, "tools/list", {}, req_id=3))["tools"]
                 self.assertEqual(len(tool_list), 37)
                 # 校验响应中保留了 annotations 与高危 destructiveHint
                 by_name = {t["name"]: t for t in tool_list}
                 self.assertTrue(by_name["polar_sim_execute_controls"]["annotations"]["destructiveHint"])
                 self.assertTrue(by_name["polar_sim_health_overview"]["annotations"]["readOnlyHint"])
 
-                # 4. tools/call
-                r_call = await client.post(
-                    endpoint,
-                    headers=headers,
-                    json={
-                        "jsonrpc": "2.0",
-                        "id": 3,
-                        "method": "tools/call",
-                        "params": {"name": "polar_sim_health_overview", "arguments": {}},
-                    },
+                # 5. tools/call（2026-07-28 无状态请求，带 MCP-Name 头）
+                call_res = await _post_modern(
+                    client,
+                    "tools/call",
+                    {"name": "polar_sim_health_overview", "arguments": {}},
+                    req_id=4,
                 )
-                self.assertEqual(r_call.status_code, 200, r_call.text)
-                call_res = r_call.json()["result"]
                 self.assertFalse(call_res.get("isError", False))
 
-                # 5. resources/list & resources/read
-                r_res = await client.post(
-                    endpoint,
-                    headers=headers,
-                    json={"jsonrpc": "2.0", "id": 4, "method": "resources/list", "params": {}},
-                )
-                self.assertEqual(r_res.status_code, 200, r_res.text)
-                uris = [r["uri"] for r in r_res.json()["result"]["resources"]]
+                # 6. resources/list & resources/read & prompts/list
+                uris = [r["uri"] for r in (await _post_modern(client, "resources/list", {}, req_id=5))["resources"]]
                 self.assertIn("polar://status/overview", uris)
 
-                r_read = await client.post(
-                    endpoint,
-                    headers=headers,
-                    json={
-                        "jsonrpc": "2.0",
-                        "id": 5,
-                        "method": "resources/read",
-                        "params": {"uri": "polar://manual/guide"},
-                    },
-                )
-                self.assertEqual(r_read.status_code, 200, r_read.text)
-                self.assertIn("polar_sim_*", r_read.json()["result"]["contents"][0]["text"])
+                read_res = await _post_modern(client, "resources/read", {"uri": "polar://manual/guide"}, req_id=6)
+                self.assertIn("polar_sim_*", read_res["contents"][0]["text"])
+
+                prompts = (await _post_modern(client, "prompts/list", {}, req_id=7))["prompts"]
+                self.assertEqual(len(prompts), 3)
 
         async def _run_with_lifespan() -> None:
             # 触发 Starlette / StreamableHTTPSessionManager lifespan 上下文
@@ -367,11 +384,11 @@ class McpServerUnitTests(unittest.TestCase):
         orig_logger = rlog_mod._GLOBAL_LOGGER
 
         async def _call(mcp_obj: Any, name: str, args: dict[str, Any]) -> Any:
-            raw = await mcp_obj.call_tool(name, args)
-            if isinstance(raw, tuple) and len(raw) == 2 and isinstance(raw[1], dict):
-                return raw[1]
-            blocks = raw[0] if isinstance(raw, tuple) else raw
-            return json.loads(blocks[0].text)
+            res = await mcp_obj.call_tool(name, args)
+            self.assertFalse(res.is_error, f"Tool {name} returned is_error=True: {res}")
+            if isinstance(res.structured_content, dict):
+                return res.structured_content
+            return json.loads(res.content[0].text)
 
         try:
             with tempfile.TemporaryDirectory() as tmp:

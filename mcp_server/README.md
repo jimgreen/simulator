@@ -1,6 +1,6 @@
 # 极地微电网仿真与智能调控系统 · MCP 服务端
 
-基于官方 Python `mcp` SDK（`FastMCP`）构建，将教员端模拟台（`:18710`）、各电网模型数据面子服务、多学员分组演练引擎、IEC 104 联动服务与学员端调控台（`:18720`）的全部核心功能封装为标准 MCP 服务供 AI 调用。
+基于官方 Python `mcp` SDK（`mcp>=2.4.1` / `MCPServer`）构建，将教员端模拟台（`:18710`）、各电网模型数据面子服务、多学员分组演练引擎、IEC 104 联动服务与学员端调控台（`:18720`）的全部核心功能封装为标准 MCP 服务供 AI 调用。
 
 ## 1. 快速启动
 
@@ -24,7 +24,7 @@ python -X utf8 -m mcp_server --transport stdio
 
 ## 2. 支持的标准 MCP 协议能力
 
-- 生命周期：`initialize`、`notifications/initialized`、`ping`
+- 生命周期：支持最新无状态 `2026-07-28` 协议（`server/discover` + 信封元数据），同时兼容 `initialize`、`notifications/initialized`、`ping`
 - 工具调用：`tools/list`、`tools/call`（全部工具均附带 `ToolAnnotations` 与风险 `meta`）
 - 只读资源：`resources/list`、`resources/read`
   - `polar://status/overview`（双端实时巡检总览）

@@ -54,18 +54,19 @@ def build_streamable_http_app(
     )
     backend = client or PolarBackendClient()
     create_mcp_server = _load_create_mcp_server()
-    mcp = create_mcp_server(
-        backend,
-        host=resolved_host,
-        port=resolved_port,
-        streamable_http_path=resolved_primary,
-        stateless_http=stateless_http,
-        json_response=json_response,
-    )
-    inner_app = mcp.streamable_http_app()
+    from mcp.server.transport_security import TransportSecuritySettings
 
     norm_primary = "/" + resolved_primary.strip("/")
     norm_alias = "/" + alias_path.strip("/") if alias_path else ""
+
+    mcp = create_mcp_server(backend)
+    inner_app = mcp.streamable_http_app(
+        streamable_http_path=norm_primary,
+        json_response=json_response,
+        stateless_http=stateless_http,
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+        host=resolved_host,
+    )
 
     async def asgi_wrapper(scope: dict[str, Any], receive: Callable[..., Any], send: Callable[..., Any]) -> None:
         if scope.get("type") == "http":
@@ -317,8 +318,18 @@ def main(argv: Optional[list[str]] = None) -> None:
         return
 
     create_mcp_server = _load_create_mcp_server()
-    mcp = create_mcp_server(client, host=host, port=port)
-    mcp.run(transport=args.transport)
+    mcp = create_mcp_server(client)
+    if args.transport == "stdio":
+        mcp.run(transport="stdio")
+    else:
+        from mcp.server.transport_security import TransportSecuritySettings
+
+        mcp.run(
+            transport=args.transport,
+            host=host,
+            port=port,
+            transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+        )
 
 
 if __name__ == "__main__":

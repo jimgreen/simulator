@@ -21,8 +21,8 @@ import sys
 from pathlib import Path
 from typing import Any, Literal, Optional
 
-from mcp.server.fastmcp import FastMCP
-from mcp.types import ToolAnnotations
+from mcp.server.mcpserver import MCPServer
+from mcp_types import ToolAnnotations
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(_REPO_ROOT) not in sys.path:
@@ -110,13 +110,13 @@ def _ann(
     destructive: bool = False,
     idempotent: bool = False,
 ) -> ToolAnnotations:
-    """构造标准 MCP ToolAnnotations 标注。"""
+    """构造标准 MCP ToolAnnotations 标注（mcp 2.x snake_case 字段）。"""
     return ToolAnnotations(
         title=title,
-        readOnlyHint=read_only,
-        destructiveHint=destructive,
-        idempotentHint=idempotent,
-        openWorldHint=False,
+        read_only_hint=read_only,
+        destructive_hint=destructive,
+        idempotent_hint=idempotent,
+        open_world_hint=False,
     )
 
 
@@ -133,22 +133,10 @@ def create_mcp_server(
     client: Optional[PolarBackendClient] = None,
     *,
     name: str = "polar-microgrid-mcp",
-    host: Optional[str] = None,
-    port: Optional[int] = None,
-    streamable_http_path: Optional[str] = None,
-    stateless_http: bool = False,
-    json_response: bool = False,
-) -> FastMCP:
-    """构建并注册极地微电网仿真与智能调控系统 FastMCP 服务实例。"""
-    resolved_host = str(host).strip() if (host is not None and str(host).strip()) else _app_config.get_host()
-    resolved_port = int(port) if port is not None else _app_config.get_port("mcp")
-    resolved_path = (
-        str(streamable_http_path).strip()
-        if (streamable_http_path is not None and str(streamable_http_path).strip())
-        else str(_app_config.SERVICES.get("mcp", {}).get("path") or "/mcp")
-    )
+) -> MCPServer:
+    """构建并注册极地微电网仿真与智能调控系统 MCPServer 实例（mcp 2.x）。"""
     backend = client or PolarBackendClient()
-    mcp = FastMCP(
+    mcp = MCPServer(
         name=name,
         instructions=(
             "这是「极地微电网仿真与智能调控系统」的统一 MCP 服务，采用 Streamable HTTP（/mcp 或 /api/mcp）。\n"
@@ -160,11 +148,6 @@ def create_mcp_server(
             "安全约定：标注 [只读] 的工具无副作用可直接调用；标注 [高危控机] / [高危写操作] / [高危删除] "
             "且 destructiveHint=true 的工具会改变物理仿真运行态、下发真实控制指令或覆盖/删除数据，调用前请确认意图。"
         ),
-        host=resolved_host,
-        port=resolved_port,
-        streamable_http_path=resolved_path,
-        stateless_http=stateless_http,
-        json_response=json_response,
     )
 
     # =========================================================================
