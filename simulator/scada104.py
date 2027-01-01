@@ -291,6 +291,7 @@ def migrate_bridge_tables_out(scada_db_path: Path, bridge_db_path: Path) -> None
     """将旧版写入 scdfe_s.db 的 simulator104_* 表迁移到独立边车库，保持 SCADA 库纯净。"""
     bridge_db_path.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(bridge_db_path, timeout=15)) as bdb:
+        bdb.execute("PRAGMA busy_timeout=15000")
         bdb.execute("PRAGMA journal_mode=WAL")
         with bdb:
             bdb.execute("""CREATE TABLE IF NOT EXISTS simulator104_models (
@@ -302,6 +303,7 @@ def migrate_bridge_tables_out(scada_db_path: Path, bridge_db_path: Path) -> None
         if not scada_db_path.is_file() or scada_db_path.stat().st_size == 0:
             return
         with closing(sqlite3.connect(scada_db_path, timeout=15)) as sdb:
+            sdb.execute("PRAGMA busy_timeout=15000")
             tables = {
                 r[0]
                 for r in sdb.execute("SELECT name FROM sqlite_master WHERE type='table'")
